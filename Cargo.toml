@@ -25,6 +25,7 @@ thiserror = "2"
 tracing = "0.1"
 
 [dev-dependencies]
+laravel-rust = { version = "0.1.6", default-features = false, features = ["database-sqlite"] }
 tracing-subscriber = "0.3"
 wiremock = "0.6"
 

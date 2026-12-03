@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::MetaCapiConfig;
 use crate::error::{ApiError, Error, TransportError};
 use crate::event::Event;
+use crate::job::SendEvents;
 
 /// The most events Meta accepts in one request.
 const MAX_EVENTS: usize = 1000;
@@ -124,11 +125,14 @@ impl MetaCapi {
 
     /// Validates the events and queues them, at most `batch_size` per job.
     ///
-    /// When the package is disabled the events are validated and dropped.
+    /// When the package is disabled the events are validated and dropped. On the `sync` queue
+    /// connection each job runs once inside this call.
     ///
     /// # Errors
     ///
     /// [`Error::Invalid`] for the first event that fails a check, before anything is queued.
+    /// [`Error::Queue`] when a dispatch fails: `events[queued..]` were not attempted, and later
+    /// chunks are not dispatched. On `sync` its `error` is the failed job's [`Error`].
     pub async fn send(&self, events: impl IntoIterator<Item = Event>) -> Result<(), Error> {
         let events = prepare(events)?;
         if events.is_empty() {
@@ -139,14 +143,16 @@ impl MetaCapi {
                 lock(sent).extend(events);
                 Ok(())
             }
-            Inner::Live { config, .. } if !config.is_enabled() => {
-                tracing::debug!(
-                    count = events.len(),
-                    "meta-capi: the package is disabled, so the events are not sent"
-                );
-                Ok(())
-            }
-            Inner::Live { .. } => todo!("queue the events"),
+            Inner::Live { config, .. } => match (&config.pixel_id, config.is_enabled()) {
+                (Some(pixel_id), true) => queue(config, pixel_id, &events).await,
+                _ => {
+                    tracing::debug!(
+                        count = events.len(),
+                        "meta-capi: the package is disabled, so the events are not sent"
+                    );
+                    Ok(())
+                }
+            },
         }
     }
 
@@ -183,6 +189,14 @@ impl MetaCapi {
                 (Some(pixel_id), true) => self.deliver(pixel_id, &events, config.test_event_code.as_deref()).await,
                 _ => Err(Error::Disabled),
             },
+        }
+    }
+
+    /// The settings of a live service that is enabled; `None` for a disabled service or the fake.
+    pub(crate) fn enabled_config(&self) -> Option<&MetaCapiConfig> {
+        match &self.inner {
+            Inner::Live { config, .. } if config.is_enabled() => Some(config),
+            _ => None,
         }
     }
 
@@ -317,6 +331,35 @@ fn prepare(events: impl IntoIterator<Item = Event>) -> Result<Vec<Event>, Error>
         event.validate(now).map_err(|reason| Error::Invalid { index, reason })?;
     }
     Ok(events)
+}
+
+/// Dispatches one job per chunk of `batch_size` events, in order, and stops at the first dispatch
+/// that fails.
+async fn queue(config: &MetaCapiConfig, pixel_id: &str, events: &[Event]) -> Result<(), Error> {
+    let mut queued = 0;
+    for chunk in events.chunks(config.batch_size) {
+        let mut dispatch = SendEvents {
+            pixel_id: pixel_id.to_owned(),
+            events: chunk.to_vec(),
+        }
+        .dispatch();
+        if let Some(connection) = &config.queue_connection {
+            dispatch = dispatch.on_connection(connection);
+        }
+        if let Some(queue) = &config.queue {
+            dispatch = dispatch.on_queue(queue);
+        }
+        if let Err(error) = dispatch.await {
+            // The package's own error means the sync connection ran the chunk and it failed: it
+            // was attempted, so it counts. Any other error is a push that failed.
+            if error.downcast_ref::<Error>().is_some() {
+                queued += chunk.len();
+            }
+            return Err(Error::Queue { queued, error });
+        }
+        queued += chunk.len();
+    }
+    Ok(())
 }
 
 /// Meta's answer, from its status and the body when it was read to its end.
