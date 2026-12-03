@@ -4,10 +4,10 @@
  "generated": "2026-12-03",
  "how_to_read": {
   "pii": "One case per entry. `field` is the user_data key. Normalize(field, input) must equal `normalized` (null: nothing to send). The value put in user_data must equal `wire` (null: the field is left out). kind=normalize: wire = sha256 = lowercase hex SHA-256 of the UTF-8 bytes of `normalized`. kind=prehashed: the trimmed input already is a hash; it is sent as `wire` and not hashed again; `normalized` and `sha256` are null. kind=drop: the value cannot be normalized; nothing is sent.",
-  "others": "Present when a named authority gives another result for the same input (see `authorities`). In a PII case each entry has `normalized` and `sha256` (null: that authority sends nothing); in a cookie case it has `fbc`, the value that authority sends without its appendix, and where it differs `cookie_domain`. `follows` says which side the expected value agrees with: sdk (both builder packages), sdk-node or sdk-php (that package, where the two differ), or neither when the value is dropped because the builder's result is a guess.",
+  "others": "Present when a named authority gives another result for the same input (see `authorities`). In a PII case each entry has `normalized` and `sha256` (null: that authority sends nothing); an entry with `wire` gives what that authority puts in user_data when that is not the digest of our normalized value (a `wire` without `normalized` means it sends the input as it is); in a cookie case it has `fbc`, the value that authority sends without its appendix, and where they differ `cookie_domain` and `subdomain_index`. `follows` says which side the expected value agrees with: sdk (both builder packages), sdk-node or sdk-php (that package, where the two differ), or neither when the value is dropped because the builder's result is a guess.",
   "tables": "The lookup tables behind st, country and ge. For every key k of tables.st, Normalize(st, k) must equal its value; the same for tables.country. For every word w of tables.ge.m, Normalize(ge, w) must equal m; the same for f. An implementation's own tables must hold exactly these entries.",
   "cookies": "One request per entry: `host` is the Host header, `query` the raw query string, `referer` the Referer header or null, `cookies` the request's _fbc and _fbp values, `now_ms` the clock in Unix milliseconds. `expect.fbc` and `expect.fbp` are the values to send with events (null: none). A value given as `fbp_pattern` or `value_pattern` is a regular expression because the last segment is random. `expect.set` lists the cookies to write, in order, each with Path=/, the given Domain (null: no Domain attribute) and Max-Age in seconds; an empty list means no cookie is written.",
-  "authorities": "sdk: Meta's parameter builder, the Node and the PHP package giving the same result. sdk-node, sdk-php: one of the two packages, where they differ. docs-example, docs-rule, docs-csv: the documentation page (an example on it, its written rule as we read it, the CSV it links). Every sdk* value was produced by running that package at the commit in `sources`.",
+  "authorities": "sdk: Meta's parameter builder, the Node and the PHP package giving the same result. sdk-node, sdk-php: one of the two packages, where they differ. sdk-php-no-resolver: the PHP package constructed without a public-suffix resolver, shown in one cookie case; every other PHP result in the cookie cases was produced with a resolver that returns the registrable domain. docs-example, docs-rule, docs-csv: the documentation page (an example on it, its written rule as we read it, the CSV it links). Every sdk* value was produced by running that package at the commit in `sources`.",
   "deviations": "Where the expected value differs from the builder on purpose it is listed under `deviations` and the case carries the builder's result under `others`.",
   "dates": "The date-of-birth rule accepts years from 1800 to the current UTC year plus one. No case here is near that bound."
  },
@@ -15,7 +15,7 @@
   "whitespace": "The code points JavaScript's \\s matches: U+0009-000D, U+0020, U+00A0, U+1680, U+2000-200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF. U+0085 is not whitespace. Trim removes whitespace at both ends.",
   "lowercase": "Unicode full lowercase without locale rules, as JavaScript's toLowerCase(): U+0130 becomes i + U+0307, and a capital sigma at the end of a word becomes final sigma. Known difference, not covered by a case: a library that looks back over a bounded number of ignorable code points to find the end of a word (Go's golang.org/x/text/cases looks back 30) gives a final sigma where JavaScript does not when a sigma is followed by a longer run of combining marks and then a letter.",
   "unicode_normalization": "None. Input is hashed in the form it arrives in.",
-  "prehashed": "Checked before any field rule, on the trimmed value, as the parameter builder does (both packages). A value of exactly 64 or 32 hexadecimal characters, either case, is a hash: it is sent lowercased. Otherwise, if the value has a dot, split it at the last dot: when the part after it is one of AQ, Ag, Aw, BA, BQ, Bg or is exactly eight code points long (any characters), and the part before it is such a hash, the value was hashed by a parameter builder and is sent unchanged (trimmed, case kept). Anything else goes through the field rule. Meta's PHP business SDK has an older test of its own (Util::isHashed: 64 hexadecimal characters of either case, or 32 lowercase ones); this file follows the builder.",
+  "prehashed": "Checked before any field rule, on the trimmed value, as the parameter builder does (both packages). A value of exactly 64 or 32 hexadecimal characters, either case, is a hash: it is sent lowercased. Otherwise, if the value has a dot, split it at the last dot: when the part after it is one of AQ, Ag, Aw, BA, BQ, Bg or is exactly eight code points long (any characters), and the part before it is such a hash, the value was hashed by a parameter builder and is sent unchanged (trimmed, case kept). The length is counted in code points, as the PHP package does; the Node package counts UTF-16 units, so the two differ when the part after the dot has characters outside the BMP. Anything else goes through the field rule. Meta's PHP business SDK has an older test of its own (Util::isHashed: 64 hexadecimal characters of either case, or 32 lowercase ones); this file follows the builder.",
   "em": "Lowercase, trim. Must match ^[A-Za-z0-9_!#$%&'*+/=?^`{|}~-]+(\\.[A-Za-z0-9_!#$%&'*+/=?^`{|}~-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
   "ph": "Keep ASCII digits, then remove leading zeros. Empty: dropped. No country code is added.",
   "fn, ln": "Remove whitespace and the ASCII punctuation !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ then lowercase. Empty: dropped.",
@@ -43,7 +43,7 @@
    "ig_sid"
   ],
   "cookie_format": "A _fbc or _fbp value is valid when it is fb.<digits>.<digits>.<payload> with a non-empty payload without a dot, optionally followed by a dot and an appendix. An appendix is one of AQ, Ag, Aw, BA, BQ, Bg, or eight characters of A-Z a-z 0-9 _ - that decode (base64url, no padding) to six bytes of which the first is 1 and the second is 1 to 6. An invalid value is treated as absent.",
-  "fbc": "The click ID is the first fbclid of the query string when that value is not empty, else the first fbclid of the Referer's query string. It is used only when it matches ^[A-Za-z0-9_-]{1,1000}$; a query value that fails this is not replaced by the Referer's. With a click ID that differs from the fourth segment of a valid _fbc, or with no valid _fbc, the value becomes fb.<index>.<now_ms>.<click id> and the cookie is written. Otherwise a valid _fbc is kept. The click ID is never changed.",
+  "fbc": "The click ID is the first fbclid of the query string when that value is not empty, else the first fbclid of the Referer's query string. It is used only when it matches ^[A-Za-z0-9_-]{1,1000}$; a query value that fails this is not replaced by the Referer's. With a click ID that differs from the fourth segment of a valid _fbc, or with no valid _fbc, the value becomes fb.<index>.<now_ms>.<click id> and the cookie is written. Otherwise a valid _fbc is kept. The comparison is literal, character by character: 1 and 001 are different click IDs. The click ID is never changed.",
   "fbp": "A valid _fbp is kept. Otherwise the value becomes fb.<index>.<now_ms>.<random integer from 0 to 2147483647> and the cookie is written.",
   "cookie_domain": "Take the host without its port, without a trailing dot, lowercased. If it has a registrable domain (eTLD+1, public suffix list), that is the cookie Domain and the index is the number of dots in it. Otherwise the Domain is the host itself (an IPv6 address in square brackets) and the index is 0 for an IP address or a host without a dot, else the number of dots in the host. An HTTP library that refuses to write an IP literal as Domain writes no Domain attribute; the values sent with events do not change."
  },
@@ -53,7 +53,7 @@
   "docs_fbp_fbc": "https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/fbp-and-fbc (updated 2026-01-09)",
   "sdk": "https://github.com/facebook/capi-param-builder commit 08cf920818537f3d1ce95315f7139fc246d2ae78 (2026-11-05), packages capi-param-builder-php and capi-param-builder-nodejs 1.3.2. facebook/facebook-php-business-sdk 27.0.0 (a71a3c8) hashes user data through it (src/FacebookAds/Object/ServerSide/UserData.php:985-995).",
   "tables": "nodejs/capi-param-builder/src/piiUtil/stringUtil.js lines 11-62 (US_STATES), 64-78 (CA_PROVINCES), 85-358 (COUNTRY_MAPPINGS); genderUtil.js lines 11-49 (MALE_SET), 51-90 (FEMALE_SET)",
-  "checked": "Every expected value was computed from the rules above and compared with the output of both builder packages at that commit: the Node package, and the PHP package under PHP 8.4 with mbstring. A case whose expected value differs from a package carries that package's result under `others`; the generator fails on any undeclared difference. Every SHA-256 was computed with two tools and compared with each agreeing package's own SHA-256 and, where one exists, the documented hash. The cookie cases were run through the PHP package the same way (value without its appendix, cookie domain, index, Max-Age)."
+  "checked": "Every expected value was computed from the rules above and compared with the output of both builder packages at that commit: the Node package, and the PHP package under PHP 8.4 with mbstring. A case whose expected value differs from a package carries that package's result under `others`; the generator fails on any undeclared difference. Every SHA-256 was computed with two tools and compared with each agreeing package's own SHA-256 and, where one exists, the documented hash. The cookie cases were run through the PHP package the same way (value without its appendix, cookie domain, index, Max-Age), with a resolver that gives it the public-suffix answer; the Node package was not run on the cookie cases."
  },
  "deviations": [
   "st, country: a value that is neither two letters nor a table key is dropped. The builder guesses a code from the first letters or a partial match (cases with follows = neither).",
@@ -64,6 +64,9 @@
   "hashes: the wire value is the plain 64-character digest. The builder appends a dot and its appendix.",
   "cookies, appendix: no appendix is added. A valid four-segment cookie is sent and left as it is; the builder appends its appendix to the value it sends and rewrites the cookie.",
   "cookies, click ID: only ^[A-Za-z0-9_-]{1,1000}$ is accepted. The builder accepts any non-empty string, so a click ID with a dot gives it a cookie its own format check refuses on the next request, and one with other characters is changed by cookie escaping. The PHP package also treats the value 0 as no value at a later step.",
+  "hashes, appendix length: counted in code points, as in the PHP package. The Node package counts UTF-16 units (cases with an sdk-node entry that has `wire`).",
+  "cookies, click ID comparison: literal. The PHP package compares with a loose !=, so two numeric strings of equal value (1 and 001) count as the same click ID there.",
+  "cookies, domain: the registrable domain comes from the public suffix list. The comparison with the PHP package gives it that answer through its resolver hook (its documented way to use a public suffix list); without a resolver or a domain list it drops the first label of a host with more than two labels (a.b.example.com gives b.example.com, example.co.uk gives co.uk). One case shows that result under sdk-php-no-resolver.",
   "cookies, page requests: an implementation may write cookies only on some requests (the Go package: GET requests that accept text/html). That is outside these cases; `expect.set` is what a request that may write cookies writes."
  ],
  "fields": [
@@ -2304,6 +2307,44 @@
    "wire": "879e366389fcb1c524d6dbdb0833840192c627b0cd2a2fb2c1e7ef8adefe3c5f",
    "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/piiUtil/PIIUtils.php:92-106 (isAlreadyNormalizedAndHashedByParamBuilder)",
    "note": "seven characters after the dot are no appendix: the whole value is normalized and hashed"
+  },
+  {
+   "id": "external_id-13",
+   "field": "external_id",
+   "input": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3.😀😀😀😀",
+   "kind": "normalize",
+   "normalized": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3.😀😀😀😀",
+   "sha256": "5274e81ae2ade04e13dc89741b69aa8250ec9e6440805c65bc0a89511117bfa7",
+   "wire": "5274e81ae2ade04e13dc89741b69aa8250ec9e6440805c65bc0a89511117bfa7",
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/piiUtil/PIIUtils.php:92-106 (mb_strlen); facebook/capi-param-builder@08cf920 nodejs/capi-param-builder/src/piiUtil/PIIUtil.js:45-55 (length)",
+   "note": "four code points after the dot are no appendix (the length is counted in code points, as the PHP package does): the whole value is normalized and hashed. The Node package counts eight UTF-16 units and sends the value unchanged",
+   "others": [
+    {
+     "authority": "sdk-node",
+     "wire": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3.😀😀😀😀"
+    }
+   ],
+   "follows": "sdk-php"
+  },
+  {
+   "id": "external_id-14",
+   "field": "external_id",
+   "input": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3.😀😀😀😀😀😀😀😀",
+   "kind": "prehashed",
+   "normalized": null,
+   "sha256": null,
+   "wire": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3.😀😀😀😀😀😀😀😀",
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/piiUtil/PIIUtils.php:92-106 (mb_strlen); facebook/capi-param-builder@08cf920 nodejs/capi-param-builder/src/piiUtil/PIIUtil.js:45-55 (length)",
+   "note": "eight code points after the dot count as an appendix: sent unchanged. The Node package counts sixteen UTF-16 units and hashes the whole value",
+   "others": [
+    {
+     "authority": "sdk-node",
+     "normalized": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3.😀😀😀😀😀😀😀😀",
+     "sha256": "6a595cb60172df14171bfb078e8c0f4fccfa419ff97f301df3a59ecdf5346e3d",
+     "wire": "6a595cb60172df14171bfb078e8c0f4fccfa419ff97f301df3a59ecdf5346e3d"
+    }
+   ],
+   "follows": "sdk-php"
   }
  ],
  "tables": {
@@ -3435,6 +3476,77 @@
    },
    "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:81-111 (validateAppendix)",
    "note": "decodes to 01 07 01 01 00 00: the second byte must be 1 to 6"
+  },
+  {
+   "id": "fbclid-numeric-replaces",
+   "host": "www.example.com",
+   "query": "fbclid=1",
+   "referer": null,
+   "cookies": {
+    "_fbp": "fb.1.1596403881668.1116446470",
+    "_fbc": "fb.1.123.001"
+   },
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": "fb.1.1700000000000.1",
+    "fbp": "fb.1.1596403881668.1116446470",
+    "set": [
+     {
+      "name": "_fbc",
+      "domain": "example.com",
+      "max_age": 7776000,
+      "value": "fb.1.1700000000000.1"
+     }
+    ]
+   },
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:246-266 (shouldUpdateFbc compares with !=)",
+   "note": "the click ID is compared with the cookie's fourth segment as text: 1 is not 001, so the cookie is replaced. The PHP package compares loosely, finds the two numerically equal and keeps the cookie",
+   "others": [
+    {
+     "authority": "sdk-php",
+     "fbc": "fb.1.123.001"
+    }
+   ]
+  },
+  {
+   "id": "index-deep-subdomain",
+   "host": "a.b.example.com",
+   "query": "fbclid=abc",
+   "referer": null,
+   "cookies": {},
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": "fb.1.1700000000000.abc",
+    "fbp_pattern": "^fb\\.1\\.1700000000000\\.[0-9]{1,10}$",
+    "set": [
+     {
+      "name": "_fbc",
+      "domain": "example.com",
+      "max_age": 7776000,
+      "value": "fb.1.1700000000000.abc"
+     },
+     {
+      "name": "_fbp",
+      "domain": "example.com",
+      "max_age": 7776000,
+      "value_pattern": "^fb\\.1\\.1700000000000\\.[0-9]{1,10}$"
+     }
+    ]
+   },
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:456-482; https://publicsuffix.org/list/",
+   "note": "the registrable domain comes from the public suffix list. The PHP package agrees when its resolver hook gives it that answer; with no resolver and no domain list it drops only the first label",
+   "others": [
+    {
+     "authority": "sdk-php-no-resolver",
+     "cookie_domain": "b.example.com",
+     "subdomain_index": 2,
+     "fbc": "fb.2.1700000000000.abc"
+    }
+   ]
   }
  ]
 }

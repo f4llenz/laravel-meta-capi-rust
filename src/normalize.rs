@@ -33,7 +33,6 @@ pub enum Field {
 
 impl Field {
     /// Every field, in Meta's order.
-    #[cfg(test)]
     pub(crate) const ALL: [Self; 11] = [
         Self::Email,
         Self::Phone,
@@ -49,7 +48,6 @@ impl Field {
     ];
 
     /// The field's key in `user_data`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const fn key(self) -> &'static str {
         match self {
             Self::Email => "em",
@@ -104,7 +102,6 @@ pub(crate) fn normalize(field: Field, value: &str) -> Option<String> {
 /// Whether `value` can go to Meta as a hashed field as it is: a value [`hash`] can return. That is
 /// 64 or 32 lower-case hexadecimal characters, or 64 or 32 hexadecimal characters of either case
 /// followed by a dot and a parameter-builder appendix, with no whitespace at either end.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn is_wire_hash(value: &str) -> bool {
     if trim(value) != value {
         return false;

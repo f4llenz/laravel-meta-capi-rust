@@ -1,7 +1,7 @@
-//! The shared normalisation vectors through the public API, and the vendored copy check.
+//! The shared normalisation vectors through `hash` and the `UserData` setters, and the vendored copy check.
 
-use laravel_meta_capi::{Field, hash};
-use serde_json::Value;
+use laravel_meta_capi::{Field, UserData, hash};
+use serde_json::{Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/normalization-vectors.json");
 
@@ -30,6 +30,35 @@ fn hash_gives_every_wire_value() {
     for case in cases {
         let wire = hash(field(case["field"].as_str().unwrap()), case["input"].as_str().unwrap());
         assert_eq!(wire.as_deref(), case["wire"].as_str(), "{}", case["id"]);
+    }
+}
+
+#[test]
+fn every_setter_stores_the_wire_value() {
+    let vectors: Value = serde_json::from_str(FIXTURE).unwrap();
+    let cases = vectors["pii"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let key = case["field"].as_str().unwrap();
+        let input = case["input"].as_str().unwrap();
+        let user_data = match field(key) {
+            Field::Email => UserData::new().email(input),
+            Field::Phone => UserData::new().phone(input),
+            Field::FirstName => UserData::new().first_name(input),
+            Field::LastName => UserData::new().last_name(input),
+            Field::City => UserData::new().city(input),
+            Field::State => UserData::new().state(input),
+            Field::Zip => UserData::new().zip(input),
+            Field::Country => UserData::new().country(input),
+            Field::DateOfBirth => UserData::new().date_of_birth(input),
+            Field::Gender => UserData::new().gender(input),
+            Field::ExternalId => UserData::new().external_id(input),
+        };
+        let expected = match case["wire"].as_str() {
+            Some(wire) => json!({ key: [wire] }),
+            None => json!({}),
+        };
+        assert_eq!(serde_json::to_value(&user_data).unwrap(), expected, "{}", case["id"]);
     }
 }
 
