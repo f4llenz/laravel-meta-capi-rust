@@ -14,7 +14,7 @@ mod user_data;
 
 pub use client::{MetaCapi, Response};
 pub use config::{CookieMode, MetaCapiConfig};
-pub use cookies::MetaCookies;
+pub use cookies::{CaptureMetaCookies, MetaCookies};
 pub use custom_data::{Content, CustomData};
 pub use error::{ApiError, Error, TransportError};
 pub use event::{ActionSource, Event, InvalidEvent};

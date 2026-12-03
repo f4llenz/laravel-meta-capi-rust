@@ -1,7 +1,11 @@
 //! One server event, its action source and the checks it must pass before it is sent.
 
+use laravel::axum::http::header;
+use laravel::http::Request;
+use laravel::http::client::reqwest::Url;
 use serde::{Deserialize, Serialize};
 
+use crate::cookies::MetaCookies;
 use crate::custom_data::CustomData;
 use crate::user_data::UserData;
 
@@ -224,6 +228,48 @@ impl Event {
         self.data_processing_options = Some(vec!["LDU".to_owned()]);
         self.data_processing_options_country = Some(country);
         self.data_processing_options_state = Some(state);
+        self
+    }
+
+    /// Fills what the request knows and the event does not yet have: the URL without its query
+    /// string, the `Referer` without its query, fragment and userinfo, the client IP, the user
+    /// agent, and `fbp`/`fbc` from [`MetaCookies`].
+    #[must_use]
+    pub fn for_request(mut self, request: &Request) -> Self {
+        if self.event_source_url.is_none() {
+            self.event_source_url = Some(request.url());
+        }
+        if self.referrer_url.is_none() {
+            self.referrer_url = request.header(header::REFERER).and_then(|referer| {
+                let mut url = Url::parse(referer).ok()?;
+                url.set_query(None);
+                url.set_fragment(None);
+                let _ = url.set_username("");
+                let _ = url.set_password(None);
+                Some(url.into())
+            });
+        }
+        let mut user = std::mem::take(&mut self.user_data);
+        if user.ip_address().is_none() {
+            user = user.client_ip(request.ip());
+        }
+        if user.user_agent().is_none()
+            && let Some(agent) = request.header(header::USER_AGENT)
+        {
+            user = user.client_user_agent(agent);
+        }
+        let cookies = MetaCookies::from_request(request);
+        if user.browser_id().is_none()
+            && let Some(fbp) = cookies.fbp
+        {
+            user = user.fbp(fbp);
+        }
+        if user.click_id().is_none()
+            && let Some(fbc) = cookies.fbc
+        {
+            user = user.fbc(fbc);
+        }
+        self.user_data = user;
         self
     }
 

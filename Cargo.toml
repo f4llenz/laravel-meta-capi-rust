@@ -23,6 +23,7 @@ sha2 = "0.11"
 hex = "0.4"
 thiserror = "2"
 tracing = "0.1"
+psl = "2"
 
 [dev-dependencies]
 laravel-rust = { version = "0.1.6", default-features = false, features = ["database-sqlite"] }

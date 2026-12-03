@@ -1,11 +1,12 @@
-//! The service provider: settings, the service, and the checks at boot.
+//! The service provider: settings, the service, the cookie middleware and the checks at boot.
 
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 
 use crate::client::MetaCapi;
-use crate::config::MetaCapiConfig;
+use crate::config::{CookieMode, MetaCapiConfig};
+use crate::cookies::CaptureMetaCookies;
 
 /// Add to `with_providers` in `src/app.rs`.
 #[derive(Debug, Clone, Copy)]
@@ -19,6 +20,11 @@ impl ServiceProvider for MetaCapiServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.discover(env!("CARGO_CRATE_NAME"));
         app.singleton(async |app| MetaCapi::new(app.config().section::<MetaCapiConfig>().clone()));
+        if app.config().section::<MetaCapiConfig>().cookies != CookieMode::Off {
+            app.middleware().web(|web| {
+                web.prepend(CaptureMetaCookies::new());
+            });
+        }
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
