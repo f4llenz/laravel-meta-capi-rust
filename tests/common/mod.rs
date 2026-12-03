@@ -2,12 +2,11 @@
 #![allow(dead_code, reason = "each test file uses part of this module")]
 
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use laravel::foundation::ApplicationBuilder;
 use laravel::testing::prelude::*;
 use laravel_meta_capi::MetaCapiServiceProvider;
-use tracing::subscriber::DefaultGuard;
 use tracing_subscriber::layer::SubscriberExt;
 
 pub const PIXEL_ID: &str = "123";
@@ -27,20 +26,42 @@ pub fn create() -> Application {
     configure().create()
 }
 
-/// Records every log event of the current thread as one line: level, message and fields.
+/// Records the log events of this test binary from the moment `start` is called: level, message
+/// and fields, one line each.
+///
+/// One subscriber is installed for the whole binary. A per-test `set_default` subscriber missed log
+/// lines from other threads now and then. Tests run in parallel, so a capture also holds the lines
+/// of tests that run at the same time: absence checks get stricter, and each positive check names
+/// a line of its own test.
 #[derive(Clone, Default)]
-pub struct Capture(Arc<Mutex<Vec<String>>>);
+pub struct Capture {
+    lines: Arc<Mutex<Vec<String>>>,
+    from: usize,
+}
 
 impl Capture {
-    /// Starts recording until the guard is dropped.
-    pub fn start() -> (Self, DefaultGuard) {
-        let capture = Self::default();
-        let guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
-        (capture, guard)
+    /// Starts recording. The second value is kept for the call sites' `_guard` binding.
+    pub fn start() -> (Self, ()) {
+        static GLOBAL: OnceLock<Arc<Mutex<Vec<String>>>> = OnceLock::new();
+        let lines = GLOBAL.get_or_init(|| {
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let layer = Recorder(Arc::clone(&lines));
+            tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layer))
+                .expect("no other global subscriber in the test binary");
+            lines
+        });
+        let from = lines.lock().unwrap().len();
+        (
+            Self {
+                lines: Arc::clone(lines),
+                from,
+            },
+            (),
+        )
     }
 
     pub fn text(&self) -> String {
-        self.0.lock().unwrap().join("\n")
+        self.lines.lock().unwrap()[self.from..].join("\n")
     }
 
     /// Asserts that the capture holds `expected` and none of `sentinels`, ignoring case.
@@ -60,7 +81,10 @@ impl Capture {
     }
 }
 
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+/// The global layer behind `Capture`.
+struct Recorder(Arc<Mutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Recorder {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
         struct Line(String);
         impl tracing::field::Visit for Line {
