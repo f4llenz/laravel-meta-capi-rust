@@ -101,12 +101,16 @@ pub(crate) fn normalize(field: Field, value: &str) -> Option<String> {
     normalize_at(field, value, current_utc_year())
 }
 
-/// Whether `value` can go to Meta as a hashed field as it is: 64 or 32 lower-case hexadecimal
-/// characters, or 64 or 32 hexadecimal characters with a parameter-builder appendix.
+/// Whether `value` can go to Meta as a hashed field as it is: a value [`hash`] can return. That is
+/// 64 or 32 lower-case hexadecimal characters, or 64 or 32 hexadecimal characters of either case
+/// followed by a dot and a parameter-builder appendix, with no whitespace at either end.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn is_wire_hash(value: &str) -> bool {
-    match value.split_once('.') {
-        Some((hash, appendix)) => is_hex_hash(hash) && is_appendix(appendix),
+    if trim(value) != value {
+        return false;
+    }
+    match value.rsplit_once('.') {
+        Some((hash, appendix)) => is_hex_hash(hash) && is_hash_appendix(appendix),
         None => is_hex_hash(value) && !value.bytes().any(|b| b.is_ascii_uppercase()),
     }
 }
@@ -134,15 +138,12 @@ fn trim(value: &str) -> &str {
 }
 
 /// The short appendixes of Meta's parameter builder (language index and version).
-const APPENDIXES: [&str; 6] = ["AQ", "Ag", "Aw", "BA", "BQ", "Bg"];
+const SHORT_APPENDIXES: [&str; 6] = ["AQ", "Ag", "Aw", "BA", "BQ", "Bg"];
 
-/// Whether `value` is a parameter-builder appendix: a short one, or eight URL-safe characters.
-pub(crate) fn is_appendix(value: &str) -> bool {
-    APPENDIXES.contains(&value)
-        || (value.len() == 8
-            && value
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+/// Whether `value`, the part after the last dot of a hash, is a parameter-builder appendix: a short
+/// one, or exactly eight code points of any kind.
+fn is_hash_appendix(value: &str) -> bool {
+    SHORT_APPENDIXES.contains(&value) || value.chars().count() == 8
 }
 
 fn is_hex_hash(value: &str) -> bool {
@@ -155,8 +156,8 @@ fn prehashed(value: &str) -> Option<String> {
     if is_hex_hash(value) {
         return Some(value.to_ascii_lowercase());
     }
-    let (hash, appendix) = value.split_once('.')?;
-    (is_hex_hash(hash) && is_appendix(appendix)).then(|| value.to_owned())
+    let (hash, appendix) = value.rsplit_once('.')?;
+    (is_hex_hash(hash) && is_hash_appendix(appendix)).then(|| value.to_owned())
 }
 
 /// The current year in UTC, from the system clock.
@@ -266,14 +267,16 @@ fn date_of_birth(value: &str, utc_year: i64) -> Option<String> {
     if let [g1, g2, g3, ..] = groups.as_slice() {
         let number = |group: &str| group.parse::<i64>().ok();
         let (n1, n2, n3) = (number(g1)?, number(g2)?, number(g3)?);
-        let (year, a, b) = if n1 > 31 {
-            (n1, n2, n3)
+        // The year, then the month and day, each swapped when the month would be over 12.
+        let (year, month, day) = if n1 > 31 {
+            if n2 > 12 { (n1, n3, n2) } else { (n1, n2, n3) }
         } else if n2 > 31 {
-            (n2, n1, n3)
+            if n3 > 12 { (n2, n1, n3) } else { (n2, n3, n1) }
+        } else if n1 > 12 {
+            (n3, n2, n1)
         } else {
             (n3, n1, n2)
         };
-        let (month, day) = if a > 12 { (b, a) } else { (a, b) };
         let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
         let days_in_month = match month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -311,7 +314,7 @@ mod tests {
     #[test]
     fn every_pii_vector_passes() {
         let vectors = vectors();
-        assert_eq!(vectors["schema"], "meta-capi-normalization-vectors/1");
+        assert_eq!(vectors["schema"], "meta-capi-normalization-vectors/2");
         let cases = vectors["pii"].as_array().unwrap();
         assert!(!cases.is_empty());
         let mut kinds = BTreeSet::new();
@@ -406,6 +409,8 @@ mod tests {
         assert_eq!(date_of_birth("1/5/2032", 2030), None);
         assert_eq!(date_of_birth("1/5/1800", 2030).as_deref(), Some("18000105"));
         assert_eq!(date_of_birth("1/5/1799", 2030), None);
+        assert_eq!(date_of_birth("01-1990-02", 2030).as_deref(), Some("19900201"));
+        assert_eq!(date_of_birth("1990-13-02", 2030).as_deref(), Some("19900213"));
     }
 
     #[test]
@@ -425,7 +430,9 @@ mod tests {
         assert!(!is_wire_hash(&hex64.to_uppercase()));
         assert!(is_wire_hash(&format!("{}.AQ", hex64.to_uppercase())));
         assert!(is_wire_hash(&format!("{hex64}.Abc_12-x")));
+        assert!(is_wire_hash(&format!("{hex64}.é1 3456\u{2603}")));
         assert!(!is_wire_hash(&format!("{hex64}.zz")));
+        assert!(!is_wire_hash(&format!("{hex64}.1234567")));
         assert!(!is_wire_hash(&format!(" {hex64}")));
         assert!(!is_wire_hash("person@example.test"));
     }

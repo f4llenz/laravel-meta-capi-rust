@@ -1,27 +1,29 @@
 {
- "schema": "meta-capi-normalization-vectors/1",
+ "schema": "meta-capi-normalization-vectors/2",
  "description": "Test vectors for Meta Conversions API user data: normalization and SHA-256 of the eleven hashed user_data fields, and the _fbp / _fbc cookie rules. Language-neutral; every implementation that loads this file must produce the same values.",
  "generated": "2026-12-03",
  "how_to_read": {
   "pii": "One case per entry. `field` is the user_data key. Normalize(field, input) must equal `normalized` (null: nothing to send). The value put in user_data must equal `wire` (null: the field is left out). kind=normalize: wire = sha256 = lowercase hex SHA-256 of the UTF-8 bytes of `normalized`. kind=prehashed: the trimmed input already is a hash; it is sent as `wire` and not hashed again; `normalized` and `sha256` are null. kind=drop: the value cannot be normalized; nothing is sent.",
-  "others": "Present when a named authority gives another result for the same input. `authority` is docs-example (an example on the documentation page), docs-rule (the page's written rule applied to this input, as we read it), docs-csv (the example CSV the page links) or sdk (Meta's parameter builder, run at the commit in `sources`). `follows` says which side the expected value agrees with: sdk, or neither when the value is dropped because the SDK's result is a guess.",
+  "others": "Present when a named authority gives another result for the same input (see `authorities`). In a PII case each entry has `normalized` and `sha256` (null: that authority sends nothing); in a cookie case it has `fbc`, the value that authority sends without its appendix, and where it differs `cookie_domain`. `follows` says which side the expected value agrees with: sdk (both builder packages), sdk-node or sdk-php (that package, where the two differ), or neither when the value is dropped because the builder's result is a guess.",
   "tables": "The lookup tables behind st, country and ge. For every key k of tables.st, Normalize(st, k) must equal its value; the same for tables.country. For every word w of tables.ge.m, Normalize(ge, w) must equal m; the same for f. An implementation's own tables must hold exactly these entries.",
   "cookies": "One request per entry: `host` is the Host header, `query` the raw query string, `referer` the Referer header or null, `cookies` the request's _fbc and _fbp values, `now_ms` the clock in Unix milliseconds. `expect.fbc` and `expect.fbp` are the values to send with events (null: none). A value given as `fbp_pattern` or `value_pattern` is a regular expression because the last segment is random. `expect.set` lists the cookies to write, in order, each with Path=/, the given Domain (null: no Domain attribute) and Max-Age in seconds; an empty list means no cookie is written.",
+  "authorities": "sdk: Meta's parameter builder, the Node and the PHP package giving the same result. sdk-node, sdk-php: one of the two packages, where they differ. docs-example, docs-rule, docs-csv: the documentation page (an example on it, its written rule as we read it, the CSV it links). Every sdk* value was produced by running that package at the commit in `sources`.",
+  "deviations": "Where the expected value differs from the builder on purpose it is listed under `deviations` and the case carries the builder's result under `others`.",
   "dates": "The date-of-birth rule accepts years from 1800 to the current UTC year plus one. No case here is near that bound."
  },
  "rules": {
   "whitespace": "The code points JavaScript's \\s matches: U+0009-000D, U+0020, U+00A0, U+1680, U+2000-200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF. U+0085 is not whitespace. Trim removes whitespace at both ends.",
-  "lowercase": "Unicode full lowercase without locale rules, as JavaScript's toLowerCase(): U+0130 becomes i + U+0307, and a capital sigma at the end of a word becomes final sigma.",
+  "lowercase": "Unicode full lowercase without locale rules, as JavaScript's toLowerCase(): U+0130 becomes i + U+0307, and a capital sigma at the end of a word becomes final sigma. Known difference, not covered by a case: a library that looks back over a bounded number of ignorable code points to find the end of a word (Go's golang.org/x/text/cases looks back 30) gives a final sigma where JavaScript does not when a sigma is followed by a longer run of combining marks and then a letter.",
   "unicode_normalization": "None. Input is hashed in the form it arrives in.",
-  "prehashed": "Trim the value. If it is 64 or 32 hexadecimal characters it is sent lowercased. If it is such a value followed by a dot and a parameter-builder appendix (AQ, Ag, Aw, BA, BQ, Bg, or eight characters of A-Z a-z 0-9 _ -) it is sent unchanged. Checked before any field rule.",
+  "prehashed": "Checked before any field rule, on the trimmed value, as the parameter builder does (both packages). A value of exactly 64 or 32 hexadecimal characters, either case, is a hash: it is sent lowercased. Otherwise, if the value has a dot, split it at the last dot: when the part after it is one of AQ, Ag, Aw, BA, BQ, Bg or is exactly eight code points long (any characters), and the part before it is such a hash, the value was hashed by a parameter builder and is sent unchanged (trimmed, case kept). Anything else goes through the field rule. Meta's PHP business SDK has an older test of its own (Util::isHashed: 64 hexadecimal characters of either case, or 32 lowercase ones); this file follows the builder.",
   "em": "Lowercase, trim. Must match ^[A-Za-z0-9_!#$%&'*+/=?^`{|}~-]+(\\.[A-Za-z0-9_!#$%&'*+/=?^`{|}~-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
   "ph": "Keep ASCII digits, then remove leading zeros. Empty: dropped. No country code is added.",
   "fn, ln": "Remove whitespace and the ASCII punctuation !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ then lowercase. Empty: dropped.",
   "ct": "Keep A-Z a-z 0-9, lowercase. Must start with a letter, else dropped.",
   "st": "Lowercase, trim, keep a-z. Two letters: kept. A key of tables.st: its value. Anything else: dropped.",
   "country": "As st, with tables.country.",
-  "zp": "Lowercase, keep the part before the first '-', trim. Fewer than two characters: dropped.",
-  "db": "Read the groups of ASCII digits. With three or more, take the first three n1 n2 n3: the year is n1 if n1 > 31, else n2 if n2 > 31, else n3; of the two others, in their order, the first is the month unless it is over 12, in which case it is the day. The date must exist and its year be 1800 to the current UTC year + 1; the result is YYYYMMDD. Otherwise, a single group of exactly eight digits is taken as it is. Otherwise dropped.",
+  "zp": "Lowercase, keep the part before the first '-', trim. Fewer than two code points: dropped. (The PHP builder counts code points; the Node builder counts UTF-16 units.)",
+  "db": "Read the groups of ASCII digits. With three or more, take the first three n1 n2 n3. If n1 > 31 the year is n1: the month is n2, or n3 when n2 > 12, and the day is the other. Else if n2 > 31 the year is n2: the month is n3, or n1 when n3 > 12, and the day is the other. Else the year is n3: the month is n1, or n2 when n1 > 12, and the day is the other. The date must exist and its year be 1800 to the current UTC year + 1; the result is YYYYMMDD. Otherwise, a single group of exactly eight digits is taken as it is. Otherwise dropped.",
   "ge": "Lowercase, trim. A word of tables.ge.m gives m, of tables.ge.f gives f. Anything else: dropped.",
   "external_id": "Remove whitespace, lowercase. Empty: dropped.",
   "not_hashed": [
@@ -40,10 +42,10 @@
    "ig_account_id",
    "ig_sid"
   ],
-  "cookie_format": "A _fbc or _fbp value is valid when it is fb.<digits>.<digits>.<payload> with a non-empty payload without a dot, optionally followed by a dot and an appendix (AQ, Ag, Aw, BA, BQ, Bg, or eight characters of A-Z a-z 0-9 _ -). An invalid value is treated as absent.",
-  "fbc": "The click ID is the first fbclid of the query string, else the first fbclid of the Referer's query string. It is used only when it is not empty and has no dot. With a click ID that differs from the fourth segment of a valid _fbc, or with no valid _fbc, the value becomes fb.<index>.<now_ms>.<click id> and the cookie is written. Otherwise a valid _fbc is kept. The click ID is never changed.",
+  "cookie_format": "A _fbc or _fbp value is valid when it is fb.<digits>.<digits>.<payload> with a non-empty payload without a dot, optionally followed by a dot and an appendix. An appendix is one of AQ, Ag, Aw, BA, BQ, Bg, or eight characters of A-Z a-z 0-9 _ - that decode (base64url, no padding) to six bytes of which the first is 1 and the second is 1 to 6. An invalid value is treated as absent.",
+  "fbc": "The click ID is the first fbclid of the query string when that value is not empty, else the first fbclid of the Referer's query string. It is used only when it matches ^[A-Za-z0-9_-]{1,1000}$; a query value that fails this is not replaced by the Referer's. With a click ID that differs from the fourth segment of a valid _fbc, or with no valid _fbc, the value becomes fb.<index>.<now_ms>.<click id> and the cookie is written. Otherwise a valid _fbc is kept. The click ID is never changed.",
   "fbp": "A valid _fbp is kept. Otherwise the value becomes fb.<index>.<now_ms>.<random integer from 0 to 2147483647> and the cookie is written.",
-  "cookie_domain": "The registrable domain (eTLD+1, public suffix list) of the host without its port, lowercased; the index is the number of dots in it. A host without a dot or an IP address gets no Domain attribute and index 0."
+  "cookie_domain": "Take the host without its port, without a trailing dot, lowercased. If it has a registrable domain (eTLD+1, public suffix list), that is the cookie Domain and the index is the number of dots in it. Otherwise the Domain is the host itself (an IPv6 address in square brackets) and the index is 0 for an IP address or a host without a dot, else the number of dots in the host. An HTTP library that refuses to write an IP literal as Domain writes no Domain attribute; the values sent with events do not change."
  },
  "sources": {
   "docs": "https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/customer-information-parameters (updated 2026-01-09)",
@@ -51,8 +53,19 @@
   "docs_fbp_fbc": "https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/fbp-and-fbc (updated 2026-01-09)",
   "sdk": "https://github.com/facebook/capi-param-builder commit 08cf920818537f3d1ce95315f7139fc246d2ae78 (2026-11-05), packages capi-param-builder-php and capi-param-builder-nodejs 1.3.2. facebook/facebook-php-business-sdk 27.0.0 (a71a3c8) hashes user data through it (src/FacebookAds/Object/ServerSide/UserData.php:985-995).",
   "tables": "nodejs/capi-param-builder/src/piiUtil/stringUtil.js lines 11-62 (US_STATES), 64-78 (CA_PROVINCES), 85-358 (COUNTRY_MAPPINGS); genderUtil.js lines 11-49 (MALE_SET), 51-90 (FEMALE_SET)",
-  "checked": "Every expected value was computed from the rules above and compared with the output of the Node package at that commit; every SHA-256 was computed with two tools and compared with the Node package's own SHA-256 and, where one exists, the documented hash."
+  "checked": "Every expected value was computed from the rules above and compared with the output of both builder packages at that commit: the Node package, and the PHP package under PHP 8.4 with mbstring. A case whose expected value differs from a package carries that package's result under `others`; the generator fails on any undeclared difference. Every SHA-256 was computed with two tools and compared with each agreeing package's own SHA-256 and, where one exists, the documented hash. The cookie cases were run through the PHP package the same way (value without its appendix, cookie domain, index, Max-Age)."
  },
+ "deviations": [
+  "st, country: a value that is neither two letters nor a table key is dropped. The builder guesses a code from the first letters or a partial match (cases with follows = neither).",
+  "em: validity is the Node package's EMAIL_RE. The PHP package uses FILTER_VALIDATE_EMAIL and an ASCII-only trim (cases with an sdk-php entry).",
+  "whitespace: the JavaScript \\s set, as in the Node package. The PHP package's patterns also remove U+0085 and its trim() is ASCII-only (cases with an sdk-php entry).",
+  "zp: the length is counted in code points, as in the PHP package. The Node package counts UTF-16 units (case with an sdk-node entry).",
+  "db: the year bound uses the UTC year. The builder uses the server's local time.",
+  "hashes: the wire value is the plain 64-character digest. The builder appends a dot and its appendix.",
+  "cookies, appendix: no appendix is added. A valid four-segment cookie is sent and left as it is; the builder appends its appendix to the value it sends and rewrites the cookie.",
+  "cookies, click ID: only ^[A-Za-z0-9_-]{1,1000}$ is accepted. The builder accepts any non-empty string, so a click ID with a dot gives it a cookie its own format check refuses on the next request, and one with other characters is changed by cookie escaping. The PHP package also treats the value 0 as no value at a later step.",
+  "cookies, page requests: an implementation may write cookies only on some requests (the Go package: GET requests that accept text/html). That is outside these cases; `expect.set` is what a request that may write cookies writes."
+ ],
  "fields": [
   "em",
   "ph",
@@ -150,7 +163,15 @@
    "sha256": "80305c9bb1bb2480e03894350e0a8a366dcbdeb302e69e0817aa0743abd77054",
    "wire": "80305c9bb1bb2480e03894350e0a8a366dcbdeb302e69e0817aa0743abd77054",
    "source": "facebook/capi-param-builder@08cf920 nodejs/capi-param-builder/src/piiUtil/commonUtil.js TRIM_REGEX",
-   "note": "no-break spaces are trimmed (JavaScript \\s); PHP's trim() keeps them and then rejects the address"
+   "note": "no-break spaces are trimmed (JavaScript \\s); PHP's trim() keeps them and then rejects the address",
+   "others": [
+    {
+     "authority": "sdk-php",
+     "normalized": null,
+     "sha256": null
+    }
+   ],
+   "follows": "sdk-node"
   },
   {
    "id": "em-09",
@@ -161,7 +182,15 @@
    "sha256": "855f96e983f1f8e8be944692b6f719fd54329826cb62e98015efee8e2e071dd4",
    "wire": "855f96e983f1f8e8be944692b6f719fd54329826cb62e98015efee8e2e071dd4",
    "source": "facebook/capi-param-builder@08cf920 nodejs/capi-param-builder/src/piiUtil/commonUtil.js TRIM_REGEX",
-   "note": "a byte order mark (U+FEFF) is whitespace and is trimmed"
+   "note": "a byte order mark (U+FEFF) is whitespace and is trimmed; PHP's trim() keeps it and then rejects the address",
+   "others": [
+    {
+     "authority": "sdk-php",
+     "normalized": null,
+     "sha256": null
+    }
+   ],
+   "follows": "sdk-node"
   },
   {
    "id": "em-10",
@@ -2171,7 +2200,15 @@
    "sha256": "75e7cf7e9bf896d878d3b49a7225fc0ef80d9b03356eb6d783bb276e67afe8fa",
    "wire": "75e7cf7e9bf896d878d3b49a7225fc0ef80d9b03356eb6d783bb276e67afe8fa",
    "source": "facebook/capi-param-builder@08cf920 nodejs/capi-param-builder/src/piiUtil/commonUtil.js STRIP_WHITESPACE_REGEX",
-   "note": "U+0085 (next line) is not whitespace and stays"
+   "note": "U+0085 (next line) is not whitespace in JavaScript and stays; PHP's \\s under /u removes it",
+   "others": [
+    {
+     "authority": "sdk-php",
+     "normalized": "ab",
+     "sha256": "fb8e20fc2e4c3f248c60c39bd652f3c1347298bb977b8b4d5903b85055620603"
+    }
+   ],
+   "follows": "sdk-node"
   },
   {
    "id": "external_id-10",
@@ -2193,6 +2230,80 @@
    "wire": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
    "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/piiUtil/PIIUtils.php:75",
    "note": "already hashed"
+  },
+  {
+   "id": "em-27",
+   "field": "em",
+   "input": "  a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3.not-b64!  ",
+   "kind": "prehashed",
+   "normalized": null,
+   "sha256": null,
+   "wire": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3.not-b64!",
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/piiUtil/PIIUtils.php:92-106; facebook/capi-param-builder@08cf920 nodejs/capi-param-builder/src/piiUtil/PIIUtil.js:45-55",
+   "note": "a hash, a dot and any eight characters count as hashed by the parameter builder: trimmed and sent unchanged"
+  },
+  {
+   "id": "zp-18",
+   "field": "zp",
+   "input": "é",
+   "kind": "drop",
+   "normalized": null,
+   "sha256": null,
+   "wire": null,
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/piiUtil/ZipCodeUtils.php (mb_strlen); facebook/capi-param-builder@08cf920 nodejs/capi-param-builder/src/piiUtil/zipCodeUtil.js (length)",
+   "note": "one code point is fewer than two characters in every unit: dropped"
+  },
+  {
+   "id": "zp-19",
+   "field": "zp",
+   "input": "😀",
+   "kind": "drop",
+   "normalized": null,
+   "sha256": null,
+   "wire": null,
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/piiUtil/ZipCodeUtils.php (mb_strlen)",
+   "note": "the length is counted in code points: one code point outside the BMP is dropped. The Node builder counts UTF-16 units (two) and keeps it",
+   "others": [
+    {
+     "authority": "sdk-node",
+     "normalized": "😀",
+     "sha256": "f0443a342c5ef54783a111b51ba56c938e474c32324d90c3a60c9c8e3a37e2d9"
+    }
+   ],
+   "follows": "sdk-php"
+  },
+  {
+   "id": "db-19",
+   "field": "db",
+   "input": "01-1990-02",
+   "kind": "normalize",
+   "normalized": "19900201",
+   "sha256": "da46d11754d3613222df07510993fc17f1959aa7bae47295e3f8a6550bc06426",
+   "wire": "da46d11754d3613222df07510993fc17f1959aa7bae47295e3f8a6550bc06426",
+   "source": "facebook/capi-param-builder@08cf920 nodejs/capi-param-builder/src/piiUtil/dobUtil.js:43-61; facebook/capi-param-builder@08cf920 php/capi-param-builder/src/piiUtil/DOBUtils.php",
+   "note": "year in the middle: the third group is the month unless it is over 12"
+  },
+  {
+   "id": "db-20",
+   "field": "db",
+   "input": "02-1990-13",
+   "kind": "normalize",
+   "normalized": "19900213",
+   "sha256": "0c6c91554767450c6bf96c0a7a142ce47d0d32cca207f6dd92d1c0983437cd5d",
+   "wire": "0c6c91554767450c6bf96c0a7a142ce47d0d32cca207f6dd92d1c0983437cd5d",
+   "source": "facebook/capi-param-builder@08cf920 nodejs/capi-param-builder/src/piiUtil/dobUtil.js:43-61",
+   "note": "year in the middle, third group over 12: the first group is the month"
+  },
+  {
+   "id": "external_id-12",
+   "field": "external_id",
+   "input": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3.1234567",
+   "kind": "normalize",
+   "normalized": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3.1234567",
+   "sha256": "879e366389fcb1c524d6dbdb0833840192c627b0cd2a2fb2c1e7ef8adefe3c5f",
+   "wire": "879e366389fcb1c524d6dbdb0833840192c627b0cd2a2fb2c1e7ef8adefe3c5f",
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/piiUtil/PIIUtils.php:92-106 (isAlreadyNormalizedAndHashedByParamBuilder)",
+   "note": "seven characters after the dot are no appendix: the whole value is normalized and hashed"
   }
  ],
  "tables": {
@@ -2893,25 +3004,6 @@
    "note": "no fbclid in the request: the one in the Referer's query is used"
   },
   {
-   "id": "fbclid-with-dot-ignored",
-   "host": "www.example.com",
-   "query": "fbclid=a.b",
-   "referer": null,
-   "cookies": {
-    "_fbp": "fb.1.1596403881668.1116446470"
-   },
-   "now_ms": 1700000000000,
-   "expect": {
-    "subdomain_index": 1,
-    "cookie_domain": "example.com",
-    "fbc": null,
-    "fbp": "fb.1.1596403881668.1116446470",
-    "set": []
-   },
-   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:120-130 (a cookie has four segments, or five with an appendix)",
-   "note": "a click ID with a dot would make a cookie that fails the format check on the next request, so it is ignored"
-  },
-  {
    "id": "index-multi-label-suffix",
    "host": "shop.example.co.uk",
    "query": "fbclid=abc",
@@ -2971,96 +3063,6 @@
    "source": "https://developers.facebook.com/documentation/ads-commerce/conversions-api/parameters/fbp-and-fbc (subdomainIndex: 'example.com' = 1); facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:486-515 (the port is removed)"
   },
   {
-   "id": "index-localhost",
-   "host": "localhost:8000",
-   "query": "fbclid=abc",
-   "referer": null,
-   "cookies": {},
-   "now_ms": 1700000000000,
-   "expect": {
-    "subdomain_index": 0,
-    "cookie_domain": null,
-    "fbc": "fb.0.1700000000000.abc",
-    "fbp_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$",
-    "set": [
-     {
-      "name": "_fbc",
-      "domain": null,
-      "max_age": 7776000,
-      "value": "fb.0.1700000000000.abc"
-     },
-     {
-      "name": "_fbp",
-      "domain": null,
-      "max_age": 7776000,
-      "value_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$"
-     }
-    ]
-   },
-   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:442-447",
-   "note": "a host without a dot: index 0 and a host-only cookie (no Domain attribute)"
-  },
-  {
-   "id": "index-ip",
-   "host": "127.0.0.1",
-   "query": "fbclid=abc",
-   "referer": null,
-   "cookies": {},
-   "now_ms": 1700000000000,
-   "expect": {
-    "subdomain_index": 0,
-    "cookie_domain": null,
-    "fbc": "fb.0.1700000000000.abc",
-    "fbp_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$",
-    "set": [
-     {
-      "name": "_fbc",
-      "domain": null,
-      "max_age": 7776000,
-      "value": "fb.0.1700000000000.abc"
-     },
-     {
-      "name": "_fbp",
-      "domain": null,
-      "max_age": 7776000,
-      "value_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$"
-     }
-    ]
-   },
-   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:442-447",
-   "note": "an IP address: index 0 and a host-only cookie"
-  },
-  {
-   "id": "index-ipv6",
-   "host": "[2001:db8::1]:8080",
-   "query": "fbclid=abc",
-   "referer": null,
-   "cookies": {},
-   "now_ms": 1700000000000,
-   "expect": {
-    "subdomain_index": 0,
-    "cookie_domain": null,
-    "fbc": "fb.0.1700000000000.abc",
-    "fbp_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$",
-    "set": [
-     {
-      "name": "_fbc",
-      "domain": null,
-      "max_age": 7776000,
-      "value": "fb.0.1700000000000.abc"
-     },
-     {
-      "name": "_fbp",
-      "domain": null,
-      "max_age": 7776000,
-      "value_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$"
-     }
-    ]
-   },
-   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:442-447, :486-515",
-   "note": "an IPv6 host with a port"
-  },
-  {
    "id": "index-private-suffix",
    "host": "shop.github.io",
    "query": "fbclid=abc",
@@ -3091,6 +3093,96 @@
    "note": "the public suffix list's private section counts: github.io is a suffix, so the cookie belongs to shop.github.io"
   },
   {
+   "id": "index-localhost",
+   "host": "localhost:8000",
+   "query": "fbclid=abc",
+   "referer": null,
+   "cookies": {},
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 0,
+    "cookie_domain": "localhost",
+    "fbc": "fb.0.1700000000000.abc",
+    "fbp_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$",
+    "set": [
+     {
+      "name": "_fbc",
+      "domain": "localhost",
+      "max_age": 7776000,
+      "value": "fb.0.1700000000000.abc"
+     },
+     {
+      "name": "_fbp",
+      "domain": "localhost",
+      "max_age": 7776000,
+      "value_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$"
+     }
+    ]
+   },
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:442-447",
+   "note": "a host without a dot: index 0, and the Domain is the host"
+  },
+  {
+   "id": "index-ip",
+   "host": "127.0.0.1",
+   "query": "fbclid=abc",
+   "referer": null,
+   "cookies": {},
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 0,
+    "cookie_domain": "127.0.0.1",
+    "fbc": "fb.0.1700000000000.abc",
+    "fbp_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$",
+    "set": [
+     {
+      "name": "_fbc",
+      "domain": "127.0.0.1",
+      "max_age": 7776000,
+      "value": "fb.0.1700000000000.abc"
+     },
+     {
+      "name": "_fbp",
+      "domain": "127.0.0.1",
+      "max_age": 7776000,
+      "value_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$"
+     }
+    ]
+   },
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:442-447",
+   "note": "an IP address: index 0, and the Domain is the address"
+  },
+  {
+   "id": "index-ipv6",
+   "host": "[2001:db8::1]:8080",
+   "query": "fbclid=abc",
+   "referer": null,
+   "cookies": {},
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 0,
+    "cookie_domain": "[2001:db8::1]",
+    "fbc": "fb.0.1700000000000.abc",
+    "fbp_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$",
+    "set": [
+     {
+      "name": "_fbc",
+      "domain": "[2001:db8::1]",
+      "max_age": 7776000,
+      "value": "fb.0.1700000000000.abc"
+     },
+     {
+      "name": "_fbp",
+      "domain": "[2001:db8::1]",
+      "max_age": 7776000,
+      "value_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$"
+     }
+    ]
+   },
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:442-447, :486-520",
+   "note": "an IPv6 host with a port: index 0, and the Domain is the address in brackets. Go's net/http refuses to write this Domain and writes none"
+  },
+  {
    "id": "host-is-a-public-suffix",
    "host": "co.uk",
    "query": "fbclid=abc",
@@ -3098,27 +3190,251 @@
    "cookies": {},
    "now_ms": 1700000000000,
    "expect": {
-    "subdomain_index": 0,
-    "cookie_domain": null,
-    "fbc": "fb.0.1700000000000.abc",
-    "fbp_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$",
+    "subdomain_index": 1,
+    "cookie_domain": "co.uk",
+    "fbc": "fb.1.1700000000000.abc",
+    "fbp_pattern": "^fb\\.1\\.1700000000000\\.[0-9]{1,10}$",
     "set": [
      {
       "name": "_fbc",
-      "domain": null,
+      "domain": "co.uk",
       "max_age": 7776000,
-      "value": "fb.0.1700000000000.abc"
+      "value": "fb.1.1700000000000.abc"
      },
      {
       "name": "_fbp",
-      "domain": null,
+      "domain": "co.uk",
       "max_age": 7776000,
-      "value_pattern": "^fb\\.0\\.1700000000000\\.[0-9]{1,10}$"
+      "value_pattern": "^fb\\.1\\.1700000000000\\.[0-9]{1,10}$"
      }
     ]
    },
-   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:456-460; https://publicsuffix.org/list/",
-   "note": "a host that is itself a public suffix has no registrable domain: host-only cookie, index 0"
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:456-482 (without a resolver result the builder keeps a host of two labels); https://publicsuffix.org/list/",
+   "note": "a host that is itself a public suffix has no registrable domain: the Domain is the host and the index its dots. Browsers refuse such a cookie unless the page is on that exact host"
+  },
+  {
+   "id": "fbclid-with-dot-ignored",
+   "host": "www.example.com",
+   "query": "fbclid=a.b",
+   "referer": null,
+   "cookies": {
+    "_fbp": "fb.1.1596403881668.1116446470"
+   },
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": null,
+    "fbp": "fb.1.1596403881668.1116446470",
+    "set": []
+   },
+   "source": "rules.fbc of this file (a deliberate difference, see `deviations`); the builder has no such check: facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:192-235",
+   "note": "a click ID with a dot would make a cookie that fails the format check on the next request, so it is ignored",
+   "others": [
+    {
+     "authority": "sdk-php",
+     "fbc": "fb.1.1700000000000.a.b"
+    }
+   ]
+  },
+  {
+   "id": "fbclid-bad-characters",
+   "host": "www.example.com",
+   "query": "fbclid=a%20b",
+   "referer": null,
+   "cookies": {
+    "_fbp": "fb.1.1596403881668.1116446470"
+   },
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": null,
+    "fbp": "fb.1.1596403881668.1116446470",
+    "set": []
+   },
+   "source": "rules.fbc of this file (a deliberate difference, see `deviations`); the builder has no such check: facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:192-235",
+   "note": "the decoded value 'a b' has a character outside A-Z a-z 0-9 _ -: ignored",
+   "others": [
+    {
+     "authority": "sdk-php",
+     "fbc": "fb.1.1700000000000.a b"
+    }
+   ]
+  },
+  {
+   "id": "fbclid-invalid-no-fallback",
+   "host": "www.example.com",
+   "query": "fbclid=a.b",
+   "referer": "https://www.example.com/landing?fbclid=fromreferer",
+   "cookies": {
+    "_fbp": "fb.1.1596403881668.1116446470"
+   },
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": null,
+    "fbp": "fb.1.1596403881668.1116446470",
+    "set": []
+   },
+   "source": "rules.fbc of this file (a deliberate difference, see `deviations`); the builder has no such check: facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:192-235",
+   "note": "an invalid click ID in the query is not replaced by the Referer's",
+   "others": [
+    {
+     "authority": "sdk-php",
+     "fbc": "fb.1.1700000000000.a.b"
+    }
+   ]
+  },
+  {
+   "id": "fbclid-empty-uses-referer",
+   "host": "www.example.com",
+   "query": "fbclid=",
+   "referer": "https://www.example.com/?fbclid=referral",
+   "cookies": {
+    "_fbp": "fb.1.1596403881668.1116446470"
+   },
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": "fb.1.1700000000000.referral",
+    "fbp": "fb.1.1596403881668.1116446470",
+    "set": [
+     {
+      "name": "_fbc",
+      "domain": "example.com",
+      "max_age": 7776000,
+      "value": "fb.1.1700000000000.referral"
+     }
+    ]
+   },
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:192-244 (isNonEmptyString, then the referer)",
+   "note": "an empty fbclid in the query: the Referer's is used"
+  },
+  {
+   "id": "fbclid-zero",
+   "host": "www.example.com",
+   "query": "fbclid=0",
+   "referer": null,
+   "cookies": {
+    "_fbp": "fb.1.1596403881668.1116446470"
+   },
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": "fb.1.1700000000000.0",
+    "fbp": "fb.1.1596403881668.1116446470",
+    "set": [
+     {
+      "name": "_fbc",
+      "domain": "example.com",
+      "max_age": 7776000,
+      "value": "fb.1.1700000000000.0"
+     }
+    ]
+   },
+   "source": "rules.fbc of this file (a deliberate difference, see `deviations`); the builder has no such check: facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:192-235",
+   "note": "0 is a click ID like any other; the PHP package drops it",
+   "others": [
+    {
+     "authority": "sdk-php",
+     "fbc": null
+    }
+   ]
+  },
+  {
+   "id": "fbclid-max-length",
+   "host": "www.example.com",
+   "query": "fbclid=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "referer": null,
+   "cookies": {
+    "_fbp": "fb.1.1596403881668.1116446470"
+   },
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": "fb.1.1700000000000.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "fbp": "fb.1.1596403881668.1116446470",
+    "set": [
+     {
+      "name": "_fbc",
+      "domain": "example.com",
+      "max_age": 7776000,
+      "value": "fb.1.1700000000000.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   },
+   "source": "rules.fbc of this file",
+   "note": "1000 characters is the longest click ID accepted"
+  },
+  {
+   "id": "fbclid-too-long",
+   "host": "www.example.com",
+   "query": "fbclid=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "referer": null,
+   "cookies": {
+    "_fbp": "fb.1.1596403881668.1116446470"
+   },
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": null,
+    "fbp": "fb.1.1596403881668.1116446470",
+    "set": []
+   },
+   "source": "rules.fbc of this file (a deliberate difference, see `deviations`); the builder has no such check: facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:192-235",
+   "note": "1001 characters: ignored, so the cookie stays under the 4096-byte limit of browsers and servers",
+   "others": [
+    {
+     "authority": "sdk-php",
+     "fbc": "fb.1.1700000000000.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ]
+  },
+  {
+   "id": "fbc-appendix-wrong-format",
+   "host": "www.example.com",
+   "query": "",
+   "referer": null,
+   "cookies": {
+    "_fbc": "fb.1.123.abc.aaaaaaaa",
+    "_fbp": "fb.1.1596403881668.1116446470"
+   },
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": null,
+    "fbp": "fb.1.1596403881668.1116446470",
+    "set": []
+   },
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:81-111 (validateAppendix)",
+   "note": "eight base64url characters whose first decoded byte is not 1: no appendix, so the cookie is invalid"
+  },
+  {
+   "id": "fbc-appendix-wrong-language",
+   "host": "www.example.com",
+   "query": "",
+   "referer": null,
+   "cookies": {
+    "_fbc": "fb.1.123.abc.AQcBAQAA",
+    "_fbp": "fb.1.1596403881668.1116446470"
+   },
+   "now_ms": 1700000000000,
+   "expect": {
+    "subdomain_index": 1,
+    "cookie_domain": "example.com",
+    "fbc": null,
+    "fbp": "fb.1.1596403881668.1116446470",
+    "set": []
+   },
+   "source": "facebook/capi-param-builder@08cf920 php/capi-param-builder/src/ParamBuilder.php:81-111 (validateAppendix)",
+   "note": "decodes to 01 07 01 01 00 00: the second byte must be 1 to 6"
   }
  ]
 }
