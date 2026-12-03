@@ -1,7 +1,7 @@
-//! Meta Conversions API for Laravel Rust: server events, PII normalisation and hashing, `fbp` and
-//! `fbc` capture, and queued delivery.
+#![doc = include_str!("../README.md")]
 
 mod client;
+mod command;
 mod config;
 mod cookies;
 mod custom_data;

@@ -192,6 +192,16 @@ impl MetaCapi {
         }
     }
 
+    /// Validates `event` and posts it with `test_event_code` for this one request. The settings
+    /// keep their own code. For the test command.
+    pub(crate) async fn send_test(&self, event: Event, test_event_code: &str) -> Result<Response, Error> {
+        let events = prepare([event])?;
+        match self.enabled_config().and_then(|config| config.pixel_id.as_deref()) {
+            Some(pixel_id) => self.deliver(pixel_id, &events, Some(test_event_code)).await,
+            None => Err(Error::Disabled),
+        }
+    }
+
     /// The settings of a live service that is enabled; `None` for a disabled service or the fake.
     pub(crate) fn enabled_config(&self) -> Option<&MetaCapiConfig> {
         match &self.inner {
