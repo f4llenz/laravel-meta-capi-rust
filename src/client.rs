@@ -131,11 +131,16 @@ impl MetaCapi {
     /// When the package is disabled the events are validated and dropped. On the `sync` queue
     /// connection each job runs once inside this call.
     ///
+    /// Inside a database transaction each dispatch waits for the commit, also on `sync`. This call
+    /// then returns `Ok` before anything is queued. A failed push is returned by the commit as the
+    /// cause of the framework's `AfterCommitError`, without a count.
+    ///
     /// # Errors
     ///
     /// [`Error::Invalid`] for the first event that fails a check, before anything is queued.
-    /// [`Error::Queue`] when a dispatch fails: `events[queued..]` were not attempted, and later
-    /// chunks are not dispatched. On `sync` its `error` is the failed job's [`Error`].
+    /// Outside a transaction, [`Error::Queue`] when a dispatch fails: `events[queued..]` were not
+    /// attempted, and later chunks are not dispatched. On `sync` its `error` is the failed job's
+    /// [`Error`].
     pub async fn send(&self, events: impl IntoIterator<Item = Event>) -> Result<(), Error> {
         let events = prepare(events)?;
         if events.is_empty() {
@@ -434,7 +439,8 @@ mod tests {
         // The kernel accepts the connection, and nothing answers it.
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
-        let timed_out = client::get(&url).timeout(200.milliseconds()).await.unwrap_err();
+        let loopback = Client::new().configure_transport(|transport| transport.no_proxy());
+        let timed_out = loopback.get(&url).timeout(200.milliseconds()).await.unwrap_err();
         assert_eq!(transport_error(&timed_out), TransportError::Timeout, "{timed_out:?}");
 
         let _http = client::fake().with("*", client::failed_connection());

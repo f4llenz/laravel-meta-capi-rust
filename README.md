@@ -180,11 +180,13 @@ Each setter call adds one value. A value that gives the same hash as an earlier 
 A value that already looks like a hash is not hashed again:
 
 - 64 or 32 hexadecimal characters, after spaces are trimmed. It is sent in lower case.
-- Such a value followed by a dot and a parameter builder appendix (`<hash>.AQ`). It is sent
-  unchanged.
+- Such a value followed by a dot and an appendix, after spaces are trimmed. The appendix is one of
+  the parameter builder's codes `AQ`, `Ag`, `Aw`, `BA`, `BQ` and `Bg`, or any eight characters.
+  It is sent unchanged.
 
-So a 32-character hexadecimal ID is sent and queued as it is. An example is a UUID without
-hyphens as `external_id`. Hash such an ID yourself with SHA-256 before you pass it.
+So a 32-character hexadecimal ID is sent and queued as it is, also with a dot and eight more
+characters after it. Examples are a UUID without hyphens as `external_id`, and the same UUID
+followed by `.20261203`. Hash such an ID yourself with SHA-256 before you pass it.
 `hash(Field::ExternalId, ..)` does not hash it either. To apply your own normalisation, hash the
 value first and pass the hash.
 
@@ -263,8 +265,10 @@ Application::configure()
 ```
 
 The check decides only whether cookies are set. The middleware still reads `fbclid`, `_fbp` and
-`_fbc`, and `for_request` still sends them. To send nothing for a visitor without consent, do not
-call `for_request` or `UserData::cookies` for that visitor.
+`_fbc`, and `for_request` still sends them. To leave out these identifiers for a visitor without
+consent, do not call `for_request` or `UserData::cookies` for that visitor. The event and any
+customer data you add are still sent. To send no event for that visitor, do not call `send` or
+`send_now`.
 
 The check needs a plaintext consent signal. Use a cookie that the consent banner's script sets in
 the browser, or a cookie your application sets and lists in `EncryptCookies::except`. A cookie
@@ -442,7 +446,7 @@ keep these values unhashed for each event:
 - `fbp` and `fbc`;
 - everything in the custom data, including search strings and custom properties;
 - a customer field given a value that already looks like a hash, such as a UUID without hyphens
-  as `external_id` (see [User data](#user-data)).
+  as `external_id`, alone or with a dot and eight more characters (see [User data](#user-data)).
 
 Other customer fields hold only their hash. URLs and custom properties that you set yourself must
 be safe to store.

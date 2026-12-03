@@ -97,7 +97,8 @@ pub struct EventsSent {
 pub struct EventsFailed {
     /// The `event_id` of each event that was not sent.
     pub event_ids: Vec<String>,
-    /// Why. It holds no user data and no text from Meta.
+    /// Why. It holds no user data and no free text from Meta. It shows Meta's trace ID when it has
+    /// the form of one.
     pub error: String,
     /// Whether the queue will try these events again.
     pub will_retry: bool,

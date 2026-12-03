@@ -167,8 +167,9 @@ impl UserData {
 
     /// Adds the application's own ID for the customer, hashed.
     ///
-    /// A value of 32 or 64 hexadecimal characters counts as a hash and is sent and queued as it is.
-    /// A UUID without hyphens is such a value: hash it yourself with SHA-256 first.
+    /// A value that looks like a hash is sent and queued without hashing: 32 or 64 hexadecimal
+    /// characters, alone or with a dot and an appendix. The README's "User data" section gives both
+    /// rules. A UUID without hyphens is such a value: hash it yourself with SHA-256 first.
     #[must_use]
     pub fn external_id(self, value: impl AsRef<str>) -> Self {
         self.add(Field::ExternalId, value.as_ref())

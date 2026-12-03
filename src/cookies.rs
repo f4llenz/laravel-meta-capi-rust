@@ -85,8 +85,10 @@ impl CaptureMetaCookies {
     /// Set cookies only for requests the predicate allows, such as visitors who gave consent.
     ///
     /// The predicate decides only whether cookies are set. The middleware still reads `fbclid`,
-    /// `_fbp` and `_fbc`, and `Event::for_request` still sends them. To send nothing for a visitor
-    /// without consent, do not call `for_request` or `UserData::cookies` for that visitor.
+    /// `_fbp` and `_fbc`, and `Event::for_request` still sends them. To leave out these identifiers
+    /// for a visitor without consent, do not call `for_request` or `UserData::cookies` for that
+    /// visitor. The event and any customer data you add are still sent. To send no event for that
+    /// visitor, do not call `send` or `send_now`.
     ///
     /// The predicate runs before `EncryptCookies`, so `request.cookie(..)` sees only plain cookies.
     #[must_use]

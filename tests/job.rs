@@ -117,7 +117,12 @@ async fn a_failing_sent_listener_does_not_fail_the_job(app: Application) {
     let capi = app.resolve::<MetaCapi>().await;
     capi.send([event()]).await.unwrap();
     http.assert_sent_count(1);
-    capture.assert_holds_but_not("a delivery listener failed", &[]);
+    let text = capture.text();
+    assert!(
+        text.lines()
+            .any(|line| line.contains("a delivery listener failed") && line.contains("job::EventsSent")),
+        "{text}"
+    );
 }
 
 #[laravel::test(app = with_failing_listeners)]
@@ -136,7 +141,12 @@ async fn a_failing_failed_listener_does_not_change_a_permanent_failure(app: Appl
         Some(Error::Http { status: 400 })
     ));
     http.assert_sent_count(1);
-    capture.assert_holds_but_not("a delivery listener failed", &[]);
+    let text = capture.text();
+    assert!(
+        text.lines()
+            .any(|line| line.contains("a delivery listener failed") && line.contains("job::EventsFailed")),
+        "{text}"
+    );
 }
 
 fn with_a_panicking_listener() -> Application {

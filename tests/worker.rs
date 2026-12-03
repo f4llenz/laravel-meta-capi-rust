@@ -168,12 +168,9 @@ async fn a_stalled_listener_costs_no_second_post(app: Application) {
 
     let started = std::time::Instant::now();
     work(&app).await;
-    // The listener is cut off at five seconds, well before its own sixty.
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(8),
-        "{:?}",
-        started.elapsed()
-    );
+    // The listener is cut off at five seconds, not earlier, and well before its own sixty.
+    let elapsed = started.elapsed();
+    assert!((5..8).contains(&elapsed.as_secs()), "{elapsed:?}");
     http.assert_sent_count(1);
     assert_eq!((count("jobs").await, count("failed_jobs").await), (0, 0));
     capture.assert_holds_but_not("did not finish in five seconds", &[]);
