@@ -1,8 +1,11 @@
 //! Events, user data and custom data: wire JSON, round trips, validation and checked deserialisation.
 
+mod common;
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use common::Capture;
 use laravel_meta_capi::{ActionSource, Content, CustomData, Event, Field, InvalidEvent, MetaCookies, UserData, hash};
 use serde_json::{Value, json};
 
@@ -732,4 +735,22 @@ fn custom_data_is_empty() {
     let mut custom = CustomData::new();
     custom.value = Some(f64::NAN);
     assert!(!custom.is_empty());
+}
+
+#[test]
+fn a_value_that_cannot_be_normalised_is_logged_by_its_field_and_never_its_value() {
+    let (capture, _guard) = Capture::start();
+    let dropped_email = "Sentinel@Example";
+    let dropped_phone = "Sentinel phone";
+    assert_eq!(hash(Field::Email, dropped_email), None);
+    assert_eq!(hash(Field::Phone, dropped_phone), None);
+    let user = UserData::new().email(dropped_email).phone(dropped_phone);
+    assert_eq!(user, UserData::new());
+    capture.assert_holds_but_not("field=\"em\"", &["sentinel"]);
+    capture.assert_holds_but_not("field=\"ph\"", &["sentinel"]);
+    assert!(
+        capture.text().lines().all(|line| line.starts_with("DEBUG")),
+        "{}",
+        capture.text()
+    );
 }

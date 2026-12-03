@@ -24,6 +24,10 @@ hex = "0.4"
 thiserror = "2"
 tracing = "0.1"
 
+[dev-dependencies]
+tracing-subscriber = "0.3"
+wiremock = "0.6"
+
 [lints.rust]
 missing_docs = "warn"
 missing_debug_implementations = "warn"
