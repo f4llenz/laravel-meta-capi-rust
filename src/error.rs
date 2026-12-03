@@ -61,7 +61,10 @@ pub enum Error {
     },
     /// Some events were handed to the queue, then a dispatch failed. `events[queued..]` were not
     /// attempted.
-    #[error("{queued} events were handed to the queue, then a dispatch failed: {error}")]
+    ///
+    /// The text shows the job's own error when the job ran inline and failed (`sync`). It never
+    /// shows the queue driver's text, which can repeat the job payload; read `error` for that.
+    #[error("{}", queue_text(*queued, error))]
     Queue {
         /// The number of events whose job was handed to the queue.
         queued: usize,
@@ -99,6 +102,14 @@ fn is_transient_status(status: u16) -> bool {
 
 /// ` (fbtrace_id <id>)` when `id` matches `^[A-Za-z0-9_-]{1,64}$`, else nothing: Meta's trace ID
 /// is free text, so other values stay in the fields only.
+/// The text of [`Error::Queue`]: the job's own error when there is one, else fixed text.
+fn queue_text(queued: usize, error: &laravel::Error) -> String {
+    match error.downcast_ref::<Error>() {
+        Some(job_error) => format!("{queued} events were handed to the queue, then a job failed: {job_error}"),
+        None => format!("{queued} events were handed to the queue, then a dispatch failed"),
+    }
+}
+
 pub(crate) fn trace_note(id: Option<&str>) -> String {
     let allowed = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
     id.filter(|id| (1..=64).contains(&id.len()) && id.bytes().all(allowed))
@@ -164,5 +175,34 @@ impl fmt::Debug for ApiError {
             .field("is_transient", &self.is_transient)
             .field("message", &"[redacted]")
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_text_leaves_out_the_driver_text() {
+        let error = Error::Queue {
+            queued: 3,
+            error: laravel::Error::msg("insert failed for row with SentinelUserAgent/1.0"),
+        };
+        assert_eq!(
+            error.to_string(),
+            "3 events were handed to the queue, then a dispatch failed"
+        );
+    }
+
+    #[test]
+    fn queue_text_shows_the_job_error() {
+        let error = Error::Queue {
+            queued: 0,
+            error: laravel::Error::from(Error::Unconfirmed { status: 200 }),
+        };
+        assert_eq!(
+            error.to_string(),
+            "0 events were handed to the queue, then a job failed: Meta answered HTTP 200 without a readable events_received"
+        );
     }
 }

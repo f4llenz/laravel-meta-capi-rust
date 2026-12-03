@@ -180,9 +180,9 @@ Each setter call adds one value. A value that gives the same hash as an earlier 
 A value that already looks like a hash is not hashed again:
 
 - 64 or 32 hexadecimal characters, after spaces are trimmed. It is sent in lower case.
-- Such a value followed by a dot and an appendix, after spaces are trimmed. The appendix is one of
-  the parameter builder's codes `AQ`, `Ag`, `Aw`, `BA`, `BQ` and `Bg`, or any eight characters.
-  It is sent unchanged.
+- Such a value followed by a dot and an appendix, after spaces are trimmed. The value is split at
+  its last dot. The appendix is one of the parameter builder's codes `AQ`, `Ag`, `Aw`, `BA`, `BQ`
+  and `Bg`, or any eight characters (Unicode code points). It is sent unchanged.
 
 So a 32-character hexadecimal ID is sent and queued as it is, also with a dot and eight more
 characters after it. Examples are a UUID without hyphens as `external_id`, and the same UUID
@@ -321,7 +321,9 @@ If a dispatch fails, `send` stops and returns `Error::Queue { queued, .. }`. The
 send them again.
 
 Inside a database transaction, the framework holds each dispatch until the transaction commits.
-So `send` returns `Ok` before anything is queued, also on the `sync` connection. If a push then
+So `send` returns `Ok` before anything is queued, also on the `sync` connection. A dispatch that
+cannot be prepared, for example one to an unknown queue connection, still returns `Error::Queue`
+at once. If a push then
 fails, the commit returns the framework's `AfterCommitError` with the push error as its cause, and
 without a count. The jobs before the failed one can be queued already, and the jobs after it are
 not. Do not send all the events again blindly: Meta can count the queued ones twice.
@@ -336,12 +338,14 @@ than the one configured fails.
 
 ## Delivery events
 
-After each attempt the job dispatches one of two events. Use them to record the delivery status
-of an order:
+After each attempt the job dispatches `EventsSent` or `EventsFailed`. An attempt that removed
+events as too old also dispatches `EventsFailed` for those events, so a mixed batch gets both.
+Use them to record the delivery status of an order:
 
 - `EventsSent`: Meta accepted the events. It has `event_ids`, `events_received` and `fbtrace_id`.
 - `EventsFailed`: the attempt failed. It has `event_ids`, `error` (text without customer data)
-  and `will_retry`.
+  and `will_retry`. After a short receipt (Meta received some events, not all), Meta does not say
+  which ones, so `event_ids` holds the whole batch, also the events Meta accepted.
 
 ```rust,no_run
 use laravel::event::Event as Listened;

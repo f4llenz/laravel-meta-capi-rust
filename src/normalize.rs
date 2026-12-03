@@ -68,8 +68,9 @@ impl Field {
 /// The value Meta receives for `value` in `field`, or `None` when it cannot be normalised.
 ///
 /// This is the lower-case SHA-256 hex of the normalised text. A value that already is a hash (32
-/// or 64 hexadecimal characters) is sent in lower case; one followed by a parameter-builder
-/// appendix (`<hash>.AQ`) is sent unchanged.
+/// or 64 hexadecimal characters, after trimming) is sent in lower case. A value that splits at its
+/// last dot into such a hash and an appendix is sent unchanged: the appendix is `AQ`, `Ag`, `Aw`,
+/// `BA`, `BQ`, `Bg`, or any eight Unicode code points (`<hash>.AQ`, `<hash>.20261203`).
 ///
 /// ```
 /// use laravel_meta_capi::{Field, hash};
@@ -165,7 +166,7 @@ fn current_utc_year() -> i64 {
     civil_year(seconds.div_euclid(86_400))
 }
 
-/// The proleptic Gregorian year of a day counted from 1970-01-01 (Howard Hinnant's algorithm).
+/// The proleptic Gregorian year of a day counted from 1970-01-01.
 fn civil_year(days_since_epoch: i64) -> i64 {
     let days = days_since_epoch + 719_468;
     let era = days.div_euclid(146_097);

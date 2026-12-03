@@ -95,7 +95,9 @@ pub struct EventsSent {
 /// An attempt to send these events failed.
 #[derive(Debug, Clone, laravel::event::Event)]
 pub struct EventsFailed {
-    /// The `event_id` of each event that was not sent.
+    /// The `event_id` of each event this report covers: the attempted batch, or the events removed
+    /// as too old. After a short receipt (Meta received some, not all) Meta gives no per-event
+    /// outcome, so the IDs of the whole batch are here, also those Meta accepted.
     pub event_ids: Vec<String>,
     /// Why. It holds no user data and no free text from Meta. It shows Meta's trace ID when it has
     /// the form of one.

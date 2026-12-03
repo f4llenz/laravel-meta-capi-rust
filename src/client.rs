@@ -131,14 +131,16 @@ impl MetaCapi {
     /// When the package is disabled the events are validated and dropped. On the `sync` queue
     /// connection each job runs once inside this call.
     ///
-    /// Inside a database transaction each dispatch waits for the commit, also on `sync`. This call
-    /// then returns `Ok` before anything is queued. A failed push is returned by the commit as the
-    /// cause of the framework's `AfterCommitError`, without a count.
+    /// Inside a database transaction each prepared dispatch waits for the commit, also on `sync`.
+    /// This call then returns `Ok` before anything is queued. A push that fails after the commit is
+    /// returned by the commit as the cause of the framework's `AfterCommitError`, without a count.
+    /// A dispatch that cannot be prepared (for example an unknown queue connection) still returns
+    /// [`Error::Queue`] at once.
     ///
     /// # Errors
     ///
     /// [`Error::Invalid`] for the first event that fails a check, before anything is queued.
-    /// Outside a transaction, [`Error::Queue`] when a dispatch fails: `events[queued..]` were not
+    /// [`Error::Queue`] when a dispatch fails (inside a transaction, only when it cannot be prepared): `events[queued..]` were not
     /// attempted, and later chunks are not dispatched. On `sync` its `error` is the failed job's
     /// [`Error`].
     pub async fn send(&self, events: impl IntoIterator<Item = Event>) -> Result<(), Error> {
