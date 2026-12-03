@@ -1,0 +1,27 @@
+[package]
+name = "laravel-meta-capi-rust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Meta Conversions API for Laravel Rust: server events, hashing, fbp/fbc capture and queued delivery."
+repository = "https://github.com/f4llenz/laravel-meta-capi-rust"
+documentation = "https://docs.rs/laravel-meta-capi-rust"
+readme = "README.md"
+keywords = ["laravel", "meta", "facebook", "conversions-api", "capi"]
+categories = ["web-programming", "api-bindings"]
+exclude = ["tests/fixtures/"]
+
+[lib]
+name = "laravel_meta_capi"
+
+[dependencies]
+sha2 = "0.11"
+hex = "0.4"
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
