@@ -84,6 +84,10 @@ impl CaptureMetaCookies {
 
     /// Set cookies only for requests the predicate allows, such as visitors who gave consent.
     ///
+    /// The predicate decides only whether cookies are set. The middleware still reads `fbclid`,
+    /// `_fbp` and `_fbc`, and `Event::for_request` still sends them. To send nothing for a visitor
+    /// without consent, do not call `for_request` or `UserData::cookies` for that visitor.
+    ///
     /// The predicate runs before `EncryptCookies`, so `request.cookie(..)` sees only plain cookies.
     #[must_use]
     pub fn when(mut self, allow: impl Fn(&Request) -> bool + Send + Sync + 'static) -> Self {
@@ -162,7 +166,7 @@ struct Output {
 
 /// The shared vectors' cookie rules: the values to send and the cookies to set.
 fn resolve(input: Input<'_>) -> Output {
-    let (domain, index) = match input.domain_override {
+    let (domain, index) = match input.domain_override.map(|domain| domain.trim_start_matches('.')) {
         Some(domain) => (domain.to_owned(), domain.matches('.').count()),
         None => domain_of(input.host),
     };
@@ -207,9 +211,16 @@ fn click_id(query: &str, referer: Option<&str>) -> Option<String> {
     request.set_query(Some(query));
     let click = first(&request)
         .filter(|value| !value.is_empty())
-        .or_else(|| first(&Url::parse(referer?).ok()?))?;
+        .or_else(|| first(&web_url(referer?)?))?;
     let allowed = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
     ((1..=1000).contains(&click.len()) && click.bytes().all(allowed)).then_some(click)
+}
+
+/// `value` as an absolute `http` or `https` URL with a host, or `None` (such as for `mailto:`).
+pub(crate) fn web_url(value: &str) -> Option<Url> {
+    Url::parse(value)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
 }
 
 /// The cookie `Domain` and the subdomain index of a host, with or without a port.

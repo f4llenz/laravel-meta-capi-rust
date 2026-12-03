@@ -32,7 +32,7 @@ impl ServiceProvider for MetaCapiServiceProvider {
         config.check().map_err(|message| laravel::abort_with(500, message))?;
         if config.test_event_code.is_some() && app.config().app.env.is_production() {
             tracing::warn!(
-                "meta-capi: META_CAPI_TEST_EVENT_CODE is set in production; Meta treats these events as test events"
+                "meta-capi: META_CAPI_TEST_EVENT_CODE is set in production. Meta: events sent with test_event_code are not dropped; they are used for targeting and ads measurement"
             );
         }
         Ok(())

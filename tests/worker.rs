@@ -22,7 +22,9 @@ const IP: &str = "203.0.113.7";
 const FBC: &str = "fb.1.1554763741205.AbCdEf";
 
 fn on_sqlite() -> ApplicationBuilder {
-    let path = std::env::temp_dir().join(format!("meta-capi-worker-{}.sqlite", laravel::str::uuid()));
+    // Under `target/tmp`, which `cargo clean` removes, not the system temp directory.
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("meta-capi-worker-{}.sqlite", laravel::str::uuid()));
     configure()
         .with_envs([
             ("QUEUE_CONNECTION", "database".to_owned()),
@@ -97,13 +99,16 @@ async fn a_worker_retries_after_each_backoff_then_fails_the_job(app: Application
     );
     assert_clean(&payload, &[SENTINEL_EMAIL, SENTINEL_PHONE, SENTINEL_DIGITS]);
 
-    for attempt in 1..=4 {
+    work(&app).await;
+    http.assert_sent_count(1);
+    // Each backoff holds the job until its last second, then lets the next attempt run.
+    for (attempt, delay) in [(2, 10), (3, 60), (4, 300)] {
+        app.travel((delay - 1).seconds());
+        work(&app).await;
+        http.assert_sent_count(attempt - 1);
+        app.travel(1.seconds());
         work(&app).await;
         http.assert_sent_count(attempt);
-        // Not due yet: the backoff holds the job.
-        work(&app).await;
-        http.assert_sent_count(attempt);
-        app.travel(6.minutes());
     }
 
     let bodies: Vec<Value> = http.sent().iter().map(|request| request.json().unwrap()).collect();
@@ -161,7 +166,14 @@ async fn a_stalled_listener_costs_no_second_post(app: Application) {
     let capi = app.resolve::<MetaCapi>().await;
     capi.send([event()]).await.unwrap();
 
+    let started = std::time::Instant::now();
     work(&app).await;
+    // The listener is cut off at five seconds, well before its own sixty.
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
     http.assert_sent_count(1);
     assert_eq!((count("jobs").await, count("failed_jobs").await), (0, 0));
     capture.assert_holds_but_not("did not finish in five seconds", &[]);

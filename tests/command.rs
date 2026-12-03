@@ -163,3 +163,18 @@ async fn a_meta_error_exits_1_without_meta_text_or_the_token(app: Application) {
         .assert_error_output_missing("sentinel-meta-text");
     assert_no_token(&result);
 }
+
+#[laravel::test(app = create)]
+async fn a_trace_id_that_is_free_text_is_not_printed(app: Application) {
+    let _http = client::fake()
+        .with(
+            "graph.facebook.com/*",
+            json!({ "events_received": 1, "fbtrace_id": "free text sentinel" }),
+        )
+        .prevent_stray_requests();
+    app.command("meta-capi:test --code TEST1")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Meta received 1 event(s) for pixel 123 on v27.0.")
+        .assert_error_output_missing("sentinel");
+}

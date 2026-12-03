@@ -7,7 +7,7 @@ use crate::event::InvalidEvent;
 /// Why events were not sent, or not all of them were received.
 ///
 /// The `Display` text of every variant holds no user data, no access token and no free text from
-/// Meta, so it is safe to log.
+/// Meta, so it is safe to log. It shows Meta's trace ID only when it has the form of one.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -44,7 +44,7 @@ pub enum Error {
     #[error("the request to Meta failed: {0}")]
     Transport(TransportError),
     /// Meta received fewer events than were sent.
-    #[error("Meta received {received} of {sent} events (fbtrace_id {fbtrace_id:?})")]
+    #[error("Meta received {received} of {sent} events{}", trace_note(fbtrace_id.as_deref()))]
     NotReceived {
         /// The number of events sent.
         sent: usize,
@@ -97,6 +97,15 @@ fn is_transient_status(status: u16) -> bool {
     matches!(status, 408 | 429 | 500..=599)
 }
 
+/// ` (fbtrace_id <id>)` when `id` matches `^[A-Za-z0-9_-]{1,64}$`, else nothing: Meta's trace ID
+/// is free text, so other values stay in the fields only.
+pub(crate) fn trace_note(id: Option<&str>) -> String {
+    let allowed = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
+    id.filter(|id| (1..=64).contains(&id.len()) && id.bytes().all(allowed))
+        .map(|id| format!(" (fbtrace_id {id})"))
+        .unwrap_or_default()
+}
+
 /// Why no usable response arrived. It never holds the client error's text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -132,19 +141,15 @@ pub struct ApiError {
     pub message: String,
 }
 
+/// The status and the numeric codes, and the trace ID when it has the form of one. `type` and
+/// `message` are free text, so they stay in the fields.
 impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "HTTP {}, code {}", self.status, self.code)?;
         if let Some(subcode) = self.subcode {
             write!(f, ", subcode {subcode}")?;
         }
-        if let Some(kind) = &self.kind {
-            write!(f, ", type {kind}")?;
-        }
-        if let Some(fbtrace_id) = &self.fbtrace_id {
-            write!(f, ", fbtrace_id {fbtrace_id}")?;
-        }
-        Ok(())
+        f.write_str(&trace_note(self.fbtrace_id.as_deref()))
     }
 }
 

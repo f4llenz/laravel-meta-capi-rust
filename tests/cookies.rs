@@ -200,6 +200,28 @@ async fn the_domain_setting_sets_the_domain_and_the_index() {
     );
 }
 
+#[laravel::test]
+async fn a_leading_dot_in_the_domain_setting_is_ignored() {
+    let app = app(&[
+        ("META_CAPI_COOKIES", "write"),
+        ("META_CAPI_COOKIE_DOMAIN", ".example.com"),
+    ]);
+    app.travel_to(Timestamp::from_millisecond(NOW_MS).unwrap());
+    let response = app.get("/landing?fbclid=AbC").header("host", "www.example.com").await;
+    let fbc = set_cookie(&response, "_fbc").unwrap();
+    assert!(fbc.starts_with(&format!("_fbc=fb.1.{NOW_MS}.AbC;")), "{fbc}");
+    assert!(fbc.split("; ").any(|part| part == "Domain=example.com"), "{fbc}");
+}
+
+#[laravel::test(app = write_app)]
+async fn an_https_request_gets_secure_cookies(app: Application) {
+    let response = app.get("https://www.example.com/landing?fbclid=AbC").await;
+    for name in ["_fbc", "_fbp"] {
+        let header = set_cookie(&response, name).unwrap();
+        assert!(header.split("; ").any(|part| part == "Secure"), "{header}");
+    }
+}
+
 fn consent_app() -> Application {
     routes(configure().with_envs([("META_CAPI_COOKIES", "write")]))
         .with_middleware(|middleware, _| {
@@ -340,4 +362,16 @@ async fn for_request_fills_what_the_request_knows(app: Application) {
     assert_eq!(user["client_user_agent"], "Preset/1");
     assert_eq!(user["fbp"], "fb.1.1.preset");
     assert_eq!(user["fbc"], "fb.1.1.presetclick");
+}
+
+#[laravel::test(app = write_app)]
+async fn a_referer_that_is_not_an_http_url_is_ignored(app: Application) {
+    let response = app
+        .get("/event")
+        .header("referer", "mailto:sentinel@example.test?fbclid=opaque")
+        .await;
+    response.assert_ok();
+    let event = response.json();
+    assert_eq!(event["referrer_url"], json!(null), "{event}");
+    assert_eq!(event["user_data"]["fbc"], json!(null), "{event}");
 }

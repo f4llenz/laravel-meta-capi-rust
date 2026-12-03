@@ -157,7 +157,10 @@ async fn a_test_event_code_in_production_logs_a_warning() {
         .with_envs([("APP_ENV", "production"), ("META_CAPI_TEST_EVENT_CODE", "TEST1")])
         .create();
     app.boot().await.unwrap();
-    capture.assert_holds_but_not("META_CAPI_TEST_EVENT_CODE is set in production", &[TOKEN]);
+    capture.assert_holds_but_not(
+        "META_CAPI_TEST_EVENT_CODE is set in production. Meta: events sent with test_event_code are not dropped; they are used for targeting and ads measurement",
+        &[TOKEN],
+    );
     assert!(capture.text().starts_with("WARN"), "{}", capture.text());
 
     let (capture, _guard) = Capture::start();

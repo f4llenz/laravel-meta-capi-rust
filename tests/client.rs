@@ -229,7 +229,7 @@ async fn a_graph_error_is_classified_by_its_fields_then_its_status(app: Applicat
 
     let error = answer(&capi, graph_error(400, 190, false), 1).await.unwrap_err();
     let Error::Api(api) = error else { unreachable!() };
-    let expected = "HTTP 400, code 190, subcode 2804003, type OAuthException, fbtrace_id trace-1";
+    let expected = "HTTP 400, code 190, subcode 2804003 (fbtrace_id trace-1)";
     assert_eq!(api.to_string(), expected);
     assert_eq!(api.subcode, Some(2_804_003));
     assert_eq!(api.kind.as_deref(), Some("OAuthException"));
@@ -495,4 +495,35 @@ async fn assert_nothing_sent_fails_after_a_send(app: Application) {
 async fn the_live_service_has_no_records(app: Application) {
     let capi = app.resolve::<MetaCapi>().await;
     let _ = capi.sent();
+}
+
+#[laravel::test(app = create)]
+async fn error_text_holds_no_free_text_from_meta(app: Application) {
+    let capi = app.resolve::<MetaCapi>().await;
+    let free = "free text with a sentinel@example.test";
+    let long = "a".repeat(65);
+    for trace in [free, long.as_str()] {
+        let graph = client::response().status(400).json(json!({ "error": {
+            "code": 100, "type": free, "fbtrace_id": trace,
+        }}));
+        let error = answer(&capi, graph, 1).await.unwrap_err();
+        assert_eq!(error.to_string(), "Meta rejected the request: HTTP 400, code 100");
+        let Error::Api(api) = error else { unreachable!() };
+        assert_eq!(
+            (api.kind.as_deref(), api.fbtrace_id.as_deref()),
+            (Some(free), Some(trace))
+        );
+
+        let error = answer(&capi, json!({ "events_received": 0, "fbtrace_id": trace }), 2)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Meta received 0 of 2 events");
+    }
+
+    let error = answer(&capi, json!({ "events_received": 0, "fbtrace_id": "A-z_9" }), 2)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "Meta received 0 of 2 events (fbtrace_id A-z_9)");
+    let error = answer(&capi, json!({ "events_received": 0 }), 2).await.unwrap_err();
+    assert_eq!(error.to_string(), "Meta received 0 of 2 events");
 }

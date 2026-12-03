@@ -55,13 +55,13 @@ and `send_now` returns `Error::Disabled`. Local and test environments need no ex
 | `META_CAPI_ACCESS_TOKEN` | not set | The Conversions API access token. |
 | `META_CAPI_ENABLED` | not set | Not set: the package is on when the pixel ID and the token are both set. `true` with one of them missing stops the application at boot. `false` turns it off. |
 | `META_CAPI_API_VERSION` | `v27.0` | The Graph API version, in the form `v27.0`. |
-| `META_CAPI_TEST_EVENT_CODE` | not set | A test event code from Events Manager. It is added to every request. The application logs a warning when it boots in production with this set. |
+| `META_CAPI_TEST_EVENT_CODE` | not set | A test event code from Events Manager. It is added to every request. Meta says that events sent with `test_event_code` "are not dropped. They flow into Events Manager and are used for targeting and ads measurement purposes." The application logs a warning when it boots in production with this set. |
 | `META_CAPI_BASE_URL` | `https://graph.facebook.com` | The Graph API origin. Only `https`, or `http` on `localhost` or a loopback address. No path, query, fragment or user name. |
 | `META_CAPI_QUEUE_CONNECTION` | not set | The queue connection for delivery jobs. Not set: the application's default. |
 | `META_CAPI_QUEUE` | not set | The queue for delivery jobs. Not set: the connection's default. |
 | `META_CAPI_BATCH_SIZE` | `1000` | The most events in one queued request, 1 to 1000. |
 | `META_CAPI_COOKIES` | `read` | What the cookie middleware does: `off`, `read` or `write`. See [Cookies and consent](#cookies-and-consent). |
-| `META_CAPI_COOKIE_DOMAIN` | not set | The `Domain` of the cookies the middleware writes. Not set: the registrable domain of the request host. |
+| `META_CAPI_COOKIE_DOMAIN` | not set | The `Domain` of the cookies the middleware writes. It also sets the subdomain index in every `fbp` and `fbc` value the middleware makes, in `read` mode too. A leading dot is ignored. Not set: the registrable domain of the request host. |
 
 A value that fails these checks stops the application at boot. The message names the variable
 and never repeats the value.
@@ -156,9 +156,11 @@ makes, because a new `Event` gets a new one.
 
 ## User data
 
-`UserData` normalises and hashes each value when you set it, with SHA-256. It never holds the raw
-value, also not after it is read back from the queue. A value that cannot be normalised is left
-out, and the event is still sent.
+`UserData` normalises and hashes the customer fields when you set them, with SHA-256: email,
+phone, names, city, state, zip, country, date of birth, gender and external ID. For these fields
+it holds only the hash, also after it is read back from the queue. The exception is a value that
+already looks like a hash (see below). A value that cannot be normalised is left out, and the
+event is still sent.
 
 ```rust
 use laravel_meta_capi::{Field, UserData, hash};
@@ -173,9 +175,18 @@ assert_eq!(user.hashes(Field::Phone), [hash(Field::Phone, "16505550100").unwrap(
 assert_eq!(user.hashes(Field::Country), [hash(Field::Country, "us").unwrap()]);
 ```
 
-Each setter call adds one value. A value that is already a SHA-256 hash (64 hexadecimal
-characters) is sent as it is. To apply your own normalisation, hash the value first and pass the
-hash.
+Each setter call adds one value. A value that gives the same hash as an earlier one is kept once.
+
+A value that already looks like a hash is not hashed again:
+
+- 64 or 32 hexadecimal characters, after spaces are trimmed. It is sent in lower case.
+- Such a value followed by a dot and a parameter builder appendix (`<hash>.AQ`). It is sent
+  unchanged.
+
+So a 32-character hexadecimal ID is sent and queued as it is. An example is a UUID without
+hyphens as `external_id`. Hash such an ID yourself with SHA-256 before you pass it.
+`hash(Field::ExternalId, ..)` does not hash it either. To apply your own normalisation, hash the
+value first and pass the hash.
 
 The client IP address, the user agent, `fbp` and `fbc` are not hashed, as Meta asks.
 
@@ -251,6 +262,10 @@ Application::configure()
     });
 ```
 
+The check decides only whether cookies are set. The middleware still reads `fbclid`, `_fbp` and
+`_fbc`, and `for_request` still sends them. To send nothing for a visitor without consent, do not
+call `for_request` or `UserData::cookies` for that visitor.
+
 The check needs a plaintext consent signal. Use a cookie that the consent banner's script sets in
 the browser, or a cookie your application sets and lists in `EncryptCookies::except`. A cookie
 that an ordinary `web` handler sets is encrypted, and this check never matches it.
@@ -282,12 +297,16 @@ The middleware is not on `api` routes. To add it there, use
 
 `send` splits the events into requests of at most `META_CAPI_BATCH_SIZE` events and queues one job
 for each. A job that fails with a transient error is tried again after 10 seconds, 1 minute and 5
-minutes: four tries in all. These errors are transient: a timeout, a connection failure, HTTP 408,
-429 and 5xx, a Graph error that Meta marks as transient, and a 200 answer with
-`events_received: 0`. Other errors fail the job at once.
+minutes: four tries in all. Other errors fail the job at once. `Error::is_transient` decides:
 
-A 200 answer that counts fewer events than were sent, or that has no readable count, is not sent
-again. Meta may have stored part of the batch already.
+- A 2xx answer with `events_received: 0` is transient.
+- A 2xx answer that counts more than 0 but fewer events than were sent, or that has no readable
+  count, is permanent. Meta may have stored part of the batch already, so it is not sent again.
+- A Graph error that Meta marks with `is_transient` is transient.
+- Otherwise the Graph error code decides. Codes 1, 2, 4, 17, 341 and 368 are transient, also with
+  a 4xx status. Codes 3, 10, 100, 190, 200 to 299 and 803 are permanent, also with a 5xx status.
+- Otherwise the status decides: HTTP 408, 429 and 5xx are transient.
+- A timeout or a connection failure is transient. A request that could not be sent is permanent.
 
 Deferred delivery and retries need an asynchronous queue connection, such as `database` or
 `redis`, and a running worker (`queue:work`). On the `sync` connection, the default in tests, each
@@ -297,10 +316,17 @@ If a dispatch fails, `send` stops and returns `Error::Queue { queued, .. }`. The
 `queued` were handed to the queue. The events from `queued` on were not attempted, and you can
 send them again.
 
+Inside a database transaction, the framework holds each dispatch until the transaction commits.
+So `send` returns `Ok` before anything is queued, also on the `sync` connection. If a push then
+fails, the commit returns the framework's `AfterCommitError` with the push error as its cause, and
+without a count. The jobs before the failed one can be queued already, and the jobs after it are
+not. Do not send all the events again blindly: Meta can count the queued ones twice.
+
 On SQS a message holds at most 1 MiB, and 1,000 events can be larger. Lower
 `META_CAPI_BATCH_SIZE`, or set `SQS_OVERFLOW_ENABLED=true` to use the framework's overflow store.
 
-When the job runs, it first removes events that are now too old for Meta and reports them. A job
+When the job runs, it first removes events that are now too old for Meta and reports them. Each
+attempt does this again, so a job that is retried reports the same old events once per attempt. A
 whose package was turned off while it waited deletes itself. A job queued for another pixel ID
 than the one configured fails.
 
@@ -367,7 +393,9 @@ assert on `meta`. The fake has `sent`, `assert_sent`, `assert_not_sent`, `assert
 ## The test command
 
 `meta-capi:test` sends one test event to Meta and prints the answer. It is a quick check of a new
-token:
+token. The event is a real event on the configured pixel. Meta says that events sent with
+`test_event_code` "are not dropped. They flow into Events Manager and are used for targeting and
+ads measurement purposes."
 
 ```sh
 laravel meta-capi:test --code TEST12345
@@ -377,7 +405,7 @@ The code comes from Events Manager. Without `--code` the command uses
 `META_CAPI_TEST_EVENT_CODE`. It refuses to run without a code that is not blank, and when the
 package is off. The event is a `TestEvent` with the action source `system_generated` and a fixed
 external ID; it holds no customer data. The command prints the pixel ID, the API version,
-`events_received` and `fbtrace_id`, or the error. It never prints the token. The `--code` value
+`events_received` and `fbtrace_id` (when it has the form of one), or the error. It never prints the token. The `--code` value
 applies only to this one request.
 
 ## Differences from the PHP packages
@@ -387,7 +415,7 @@ Compared with Meta's PHP business SDK, Meta's parameter builder library and
 
 | PHP | This package |
 | --- | --- |
-| `UserData` holds raw values, and hashes them when the request is built. A queued PHP job carries raw customer data. | Values are hashed when they are set. Raw values are never stored, also not in the queue. |
+| `UserData` holds raw values, and hashes them when the request is built. A queued PHP job carries raw customer data. | Customer fields are hashed when they are set, and the queue holds only the hash. A value that already looks like a hash is kept as given (see [User data](#user-data)). |
 | Hashes and cookies that the library creates carry an appendix (`<hash>.AQ…`). | Values the package creates have no appendix. A value that arrives with one is passed on unchanged. |
 | An unknown state or country name is cut to its first two letters (`Bayern` gives `ba`), and a name inside the text matches (`Oregon State` gives `or`). | Left out. Only two letters or an exact table name are sent. |
 | PHP's `FILTER_VALIDATE_EMAIL` decides what an email is. | An ASCII pattern: `tést@example.com` and a domain that is not punycode are left out. |
@@ -412,12 +440,17 @@ keep these values unhashed for each event:
 - the source URL and the referrer (without query strings when `for_request` filled them);
 - the client IP address and the user agent;
 - `fbp` and `fbc`;
-- everything in the custom data, including search strings and custom properties.
+- everything in the custom data, including search strings and custom properties;
+- a customer field given a value that already looks like a hash, such as a UUID without hyphens
+  as `external_id` (see [User data](#user-data)).
 
-Hashed fields stay hashed. URLs and custom properties that you set yourself must be safe to store.
+Other customer fields hold only their hash. URLs and custom properties that you set yourself must
+be safe to store.
 
-Errors, logs and `EventsFailed` never hold the access token or Meta's error message. Meta's text
-stays in `ApiError::message` and `Response::messages` for your own use.
+Errors, logs and `EventsFailed` never hold the access token or Meta's free text. They show the
+status, the numeric codes, and Meta's trace ID when it has the form of one (letters, digits, `_`
+and `-`, up to 64 characters). Meta's text stays in `ApiError::message`, `ApiError::kind`, the
+`fbtrace_id` fields and `Response::messages` for your own use.
 
 ## Contributing
 

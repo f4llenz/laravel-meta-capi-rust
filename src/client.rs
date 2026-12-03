@@ -102,11 +102,14 @@ impl MetaCapi {
     pub(crate) fn new(config: MetaCapiConfig) -> laravel::Result<Self> {
         let origin = config.check().map_err(|message| laravel::abort_with(500, message))?;
         // No redirect is followed, so the token and customer data go nowhere else, and the
-        // queued job's tries are the only retries.
-        let client = Client::new().configure_transport(|transport| {
-            transport
+        // queued job's tries are the only retries. Plain `http` (only allowed on loopback) skips the
+        // environment's proxy, which would see the token and the body in plaintext.
+        let plain = origin.scheme() == "http";
+        let client = Client::new().configure_transport(move |transport| {
+            let transport = transport
                 .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
+                .retry(reqwest::retry::never());
+            if plain { transport.no_proxy() } else { transport }
         });
         Ok(Self {
             inner: Inner::Live { config, origin, client },
@@ -254,11 +257,8 @@ impl MetaCapi {
         match (exchange, status) {
             (Ok(Ok(response)), _) => classify(response.status().as_u16(), Some(response.bytes()), events.len()),
             (_, Some(status)) => classify(status, None, events.len()),
-            (Ok(Err(client::Error::Connection(error))), None) if !error.is_timeout() => {
-                Err(Error::Transport(TransportError::Connect))
-            }
-            (Ok(Err(client::Error::Connection(_))) | Err(_), None) => Err(Error::Transport(TransportError::Timeout)),
-            (Ok(Err(_)), None) => Err(Error::Transport(TransportError::Other)),
+            (Ok(Err(error)), None) => Err(Error::Transport(transport_error(&error))),
+            (Err(_elapsed), None) => Err(Error::Transport(TransportError::Timeout)),
         }
     }
 
@@ -372,6 +372,16 @@ async fn queue(config: &MetaCapiConfig, pixel_id: &str, events: &[Event]) -> Res
     Ok(())
 }
 
+/// Why a request that got no status failed: it timed out, it could not connect, or it was never
+/// sent.
+fn transport_error(error: &client::Error) -> TransportError {
+    match error {
+        client::Error::Connection(error) if error.is_timeout() => TransportError::Timeout,
+        client::Error::Connection(_) => TransportError::Connect,
+        _ => TransportError::Other,
+    }
+}
+
 /// Meta's answer, from its status and the body when it was read to its end.
 fn classify(status: u16, body: Option<&[u8]>, sent: usize) -> Result<Response, Error> {
     if (200..300).contains(&status) {
@@ -402,5 +412,33 @@ fn classify(status: u16, body: Option<&[u8]>, sent: usize) -> Result<Response, E
             message: error.message,
         })),
         None => Err(Error::Http { status }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use laravel::testing::prelude::*;
+
+    use super::*;
+
+    fn create() -> Application {
+        Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .create()
+    }
+
+    #[laravel::test(app = create)]
+    async fn a_client_error_without_a_status_is_labelled_by_its_kind(_app: Application) {
+        // The kernel accepts the connection, and nothing answers it.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let timed_out = client::get(&url).timeout(200.milliseconds()).await.unwrap_err();
+        assert_eq!(transport_error(&timed_out), TransportError::Timeout, "{timed_out:?}");
+
+        let _http = client::fake().with("*", client::failed_connection());
+        let failed = client::get(&url).await.unwrap_err();
+        assert_eq!(transport_error(&failed), TransportError::Connect, "{failed:?}");
     }
 }

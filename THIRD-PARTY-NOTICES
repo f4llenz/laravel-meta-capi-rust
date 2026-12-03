@@ -6,7 +6,7 @@ from Meta's capi-param-builder (https://github.com/facebook/capi-param-builder, 
 names and the gender words that Meta's normalisation rules use.
 
 - src/normalize/tables.rs
-- tests/fixtures/normalization-vectors.json (test data; not in the published package)
+- tests/fixtures/normalization-vectors.json (test data)
 
 Those files are under this notice:
 

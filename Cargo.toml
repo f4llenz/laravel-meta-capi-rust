@@ -10,7 +10,6 @@ documentation = "https://docs.rs/laravel-meta-capi-rust"
 readme = "README.md"
 keywords = ["laravel", "meta", "facebook", "conversions-api", "capi"]
 categories = ["web-programming", "api-bindings"]
-exclude = ["tests/fixtures/"]
 
 [lib]
 name = "laravel_meta_capi"

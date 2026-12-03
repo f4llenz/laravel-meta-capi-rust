@@ -201,12 +201,13 @@ fn action_sources_are_snake_case() {
         (ActionSource::Chat, "chat"),
         (ActionSource::PhysicalStore, "physical_store"),
         (ActionSource::SystemGenerated, "system_generated"),
-        (ActionSource::BusinessMessaging, "business_messaging"),
         (ActionSource::Other, "other"),
     ];
     for (source, name) in sources {
         assert_eq!(serde_json::to_value(source).unwrap(), json!(name));
     }
+    // Not modelled: Meta's business messaging events need fields this crate does not have.
+    assert!(serde_json::from_value::<ActionSource>(json!("business_messaging")).is_err());
 }
 
 #[test]

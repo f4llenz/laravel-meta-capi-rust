@@ -6,6 +6,7 @@ use laravel::container::Inject;
 
 use crate::client::MetaCapi;
 use crate::config::MetaCapiConfig;
+use crate::error::trace_note;
 use crate::event::{ActionSource, Event};
 use crate::user_data::UserData;
 
@@ -38,11 +39,11 @@ pub async fn test_event(
     match capi.send_test(event, &code).await {
         Ok(response) => {
             console.success(format!(
-                "Meta received {} event(s) for pixel {} on {} (fbtrace_id {}).",
+                "Meta received {} event(s) for pixel {} on {}{}.",
                 response.events_received,
                 config.pixel_id.as_deref().unwrap_or_default(),
                 config.api_version,
-                response.fbtrace_id.as_deref().unwrap_or("none"),
+                trace_note(response.fbtrace_id.as_deref()),
             ));
             Ok(0)
         }
