@@ -2,6 +2,10 @@
 
 All notable changes will be documented here.
 
+## 0.1.2 - 2026-12-04
+
+- Documentation only: the README starts with a short example and links the Go package.
+
 ## 0.1.1 - 2026-12-04
 
 - Requires `laravel-rust` 0.2.0 (was 0.1.6). An application on `laravel-rust` 0.2 can now use

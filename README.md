@@ -9,7 +9,25 @@ application. The package gives you typed events, hashes customer data as you set
 `_fbp` and `_fbc` cookies, and delivers events through the queue with retries. A fake service
 makes your tests simple.
 
-This is a v0 release, and so is Laravel Rust: the API can change before v1.0.
+This is a v0 release, and so is Laravel Rust: the API can change before v1.0. For Laravel Go, see
+[laravel-meta-capi-go](https://github.com/f4llenz/laravel-meta-capi-go). Both packages pass the
+same normalisation test vectors.
+
+A purchase, queued from a handler:
+
+```rust
+use laravel::prelude::*;
+use laravel_meta_capi::{CustomData, Event, Error, MetaCapi, UserData};
+
+pub async fn purchased(capi: &MetaCapi, request: &Request, event_id: &str) -> Result<(), Error> {
+    let event = Event::new("Purchase")
+        .event_id(event_id) // the ID the Pixel sent for the same purchase
+        .user_data(UserData::new().email("ann@example.org"))
+        .custom_data(CustomData::new().value(49.90, "USD"))
+        .for_request(request);
+    capi.send([event]).await
+}
+```
 
 [Installation](#installation) · [Settings](#settings) · [Sending an event](#sending-an-event) ·
 [Deduplication with the Pixel](#deduplication-with-the-pixel) · [User data](#user-data) ·
