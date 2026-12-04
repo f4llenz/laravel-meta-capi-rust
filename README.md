@@ -44,6 +44,9 @@ Requires Rust 1.99 or newer. Built and tested with `laravel-rust` 0.2.0.
 cargo add laravel-meta-capi-rust
 ```
 
+On `laravel-rust` 0.1.6, use 0.1.0: `cargo add laravel-meta-capi-rust@0.1`. Version 0.2 needs
+`laravel-rust` 0.2.
+
 The library name is `laravel_meta_capi`. Register the service provider in `src/app.rs`:
 
 ```rust,no_run
