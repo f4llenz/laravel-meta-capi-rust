@@ -21,6 +21,8 @@ const SENTINEL_META_TEXT: &str = "sentinel-meta-text";
 const IP: &str = "203.0.113.7";
 const FBC: &str = "fb.1.1554763741205.AbCdEf";
 
+laravel::db::migrations!(fn migrations = "tests/migrations");
+
 fn on_sqlite() -> ApplicationBuilder {
     // Under `target/tmp`, which `cargo clean` removes, not the system temp directory.
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -31,7 +33,7 @@ fn on_sqlite() -> ApplicationBuilder {
             ("DB_CONNECTION", "sqlite".to_owned()),
             ("DATABASE_URL", format!("sqlite://{}?mode=rwc", path.display())),
         ])
-        .with_migrations(laravel::db::migrations!("tests/migrations"))
+        .with_migrations(migrations())
         .refresh_database()
 }
 

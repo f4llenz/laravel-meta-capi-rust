@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- Requires `laravel-rust` 0.2.0 (was 0.1.6). An application on `laravel-rust` 0.2 can now use
+  this crate. No API change in this crate.
 - Tests: the shared vectors gain 13 `fbclid` cookie cases (percent-encoding, a single decoding
   pass, the `Referer` forms that are read). The crate already passes them; no behaviour change.
 
