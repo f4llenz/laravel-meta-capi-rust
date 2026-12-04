@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- Tests: the shared vectors gain 13 `fbclid` cookie cases (percent-encoding, a single decoding
+  pass, the `Referer` forms that are read). The crate already passes them; no behaviour change.
+
 ## 0.1.0 - 2026-12-03
 
 - First release, for `laravel-rust` 0.1.6. Adds `Event`, `UserData` and `CustomData` with Meta's
