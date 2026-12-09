@@ -15,7 +15,7 @@ categories = ["web-programming", "api-bindings"]
 name = "laravel_meta_capi"
 
 [dependencies]
-laravel-rust = { version = "0.2.0", default-features = false }
+laravel-rust = { version = "0.3.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -25,7 +25,7 @@ tracing = "0.1"
 psl = "2"
 
 [dev-dependencies]
-laravel-rust = { version = "0.2.0", default-features = false, features = ["database-sqlite"] }
+laravel-rust = { version = "0.3.0", default-features = false, features = ["database-sqlite"] }
 tracing-subscriber = "0.3"
 wiremock = "0.6"
 
