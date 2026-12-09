@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- Requires `laravel-rust` 0.3.0 (was 0.2.0). No API change in this crate. Applications on
+  `laravel-rust` 0.2 keep using 0.2.0.
+- Cargo.lock moves `serde_json` to 1.0.157 and `serde` to 1.0.230 for RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650, RUSTSEC-2026-0659 and the yanked `serde` 1.0.229.
 - Documentation only: the README says which version to use on `laravel-rust` 0.1.6.
 
 ## 0.2.0 - 2026-12-04
