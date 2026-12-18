@@ -2,7 +2,7 @@
 
 All notable changes will be documented here.
 
-## Unreleased
+## 0.3.0 - 2026-12-18
 
 - Requires `laravel-rust` 0.4.0 (was 0.2.0). No API change in this crate. Applications on
   `laravel-rust` 0.2 keep using 0.2.0.
