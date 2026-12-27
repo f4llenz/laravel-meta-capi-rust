@@ -47,9 +47,10 @@ async fn it_sends_one_test_event_with_the_code(app: Application) {
     let request = &http.sent()[0];
     assert_eq!(
         request.url(),
-        format!("https://graph.facebook.com/v27.0/{PIXEL_ID}/events?access_token={TOKEN}")
+        format!("https://graph.facebook.com/v27.0/{PIXEL_ID}/events")
     );
     let body: Value = request.json().unwrap();
+    assert_eq!(body["access_token"], TOKEN);
     assert_eq!(body["test_event_code"], "TEST1");
     let data = body["data"].as_array().unwrap();
     assert_eq!(data.len(), 1);

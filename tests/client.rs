@@ -17,7 +17,7 @@ const SENTINEL_EMAIL: &str = "Sentinel@Example.com";
 const SENTINEL_PHONE: &str = "+1 650 555 0100";
 const SENTINEL_DIGITS: &str = "16505550100";
 const SENTINEL_META_TEXT: &str = "sentinel-meta-text";
-const ENDPOINT: &str = "https://graph.facebook.com/v27.0/123/events?access_token=sentinel-token";
+const ENDPOINT: &str = "https://graph.facebook.com/v27.0/123/events";
 
 /// A website event that passes every check, with the sentinel email and phone.
 fn event() -> Event {
@@ -86,7 +86,8 @@ async fn send_now_posts_the_events_to_the_pixel(app: Application) {
     assert_eq!(request.url(), ENDPOINT);
     assert!(request.has_header("content-type", "application/json"));
     let body: Value = request.json().unwrap();
-    assert_eq!(body.as_object().unwrap().len(), 1, "no test_event_code: {body}");
+    assert_eq!(body["access_token"], TOKEN);
+    assert_eq!(body.as_object().unwrap().len(), 2, "no test_event_code: {body}");
     assert_eq!(body["data"][0]["event_time"], now, "stamped at the frozen time");
     assert_eq!(
         body["data"][1],
@@ -193,6 +194,15 @@ async fn a_graph_error_is_classified_by_its_fields_then_its_status(app: Applicat
         (400, 341, false, true),
         (400, 368, false, true),
         (500, 368, false, true),
+        // Rate limits: Pages, custom, and the business use case family.
+        (400, 32, false, true),
+        (403, 32, false, true),
+        (400, 613, false, true),
+        (400, 80_000, false, true),
+        (400, 80_004, false, true),
+        (400, 80_014, false, true),
+        (400, 79_999, false, false),
+        (400, 80_015, false, false),
         // Permanent codes stay permanent on a 5xx.
         (400, 3, false, false),
         (500, 3, false, false),

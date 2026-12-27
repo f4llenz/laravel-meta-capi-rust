@@ -61,6 +61,8 @@ impl fmt::Debug for Response {
 /// The request body. A struct, so the bytes keep the field order whatever serde_json's features.
 #[derive(Serialize)]
 struct Body<'a> {
+    /// In the body, because proxies and access logs record a URL.
+    access_token: &'a str,
     data: &'a [Event],
     #[serde(skip_serializing_if = "Option::is_none")]
     test_event_code: Option<&'a str>,
@@ -140,9 +142,10 @@ impl MetaCapi {
     /// # Errors
     ///
     /// [`Error::Invalid`] for the first event that fails a check, before anything is queued.
-    /// [`Error::Queue`] when a dispatch fails (inside a transaction, only when it cannot be prepared): `events[queued..]` were not
-    /// attempted, and later chunks are not dispatched. On `sync` its `error` is the failed job's
-    /// [`Error`].
+    /// [`Error::Queue`] when a dispatch fails (inside a transaction, only when it cannot be
+    /// prepared). The failed chunk starts at `events[queued]` and can be queued all the same when the
+    /// connection to the queue broke. Later chunks are not dispatched. On `sync` its `error` is the
+    /// failed job's [`Error`], and `queued` counts the failed chunk too.
     pub async fn send(&self, events: impl IntoIterator<Item = Event>) -> Result<(), Error> {
         let events = prepare(events)?;
         if events.is_empty() {
@@ -241,6 +244,7 @@ impl MetaCapi {
                 .extend([config.api_version.as_str(), pixel_id, "events"]);
         }
         let body = Body {
+            access_token,
             data: events,
             test_event_code,
         };
@@ -251,7 +255,6 @@ impl MetaCapi {
         let exchange = laravel::task::timeout(10.seconds(), async {
             let streamed = client
                 .post(String::from(url))
-                .query([("access_token", access_token)])
                 .json(&body)
                 .timeout(10.seconds())
                 .stream()

@@ -63,16 +63,16 @@ async fn the_request_on_the_wire() {
     let request = &requests[0];
     assert_eq!(request.method.as_str(), "POST");
     assert_eq!(request.url.path(), "/v27.0/123/events");
-    assert_eq!(request.url.query(), Some("access_token=sentinel-token"));
+    assert_eq!(request.url.query(), None);
     assert_eq!(request.headers.get("content-type").unwrap(), "application/json");
     let sent: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
     let time = sent["data"][0]["event_time"].as_i64().unwrap();
     let em = "542d240129883c019e106e3b1b2d3f3cb3537c43c425364de8e951d5a3083345";
     let expected = format!(
-        r#"{{"data":[{{"event_name":"Lead","event_id":"order-1","event_time":{time},"action_source":"website","event_source_url":"https://shop.example.com/checkout","user_data":{{"em":["{em}"],"client_user_agent":"Mozilla/5.0"}}}}]}}"#
+        r#"{{"access_token":"{TOKEN}","data":[{{"event_name":"Lead","event_id":"order-1","event_time":{time},"action_source":"website","event_source_url":"https://shop.example.com/checkout","user_data":{{"em":["{em}"],"client_user_agent":"Mozilla/5.0"}}}}]}}"#
     );
     assert_eq!(String::from_utf8(request.body.clone()).unwrap(), expected);
-    assert!(!String::from_utf8_lossy(&request.body).contains(TOKEN));
+    assert!(!request.url.as_str().contains(TOKEN));
 }
 
 #[laravel::test]
@@ -83,7 +83,7 @@ async fn a_trailing_slash_on_the_base_url_changes_nothing() {
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].url.path(), "/v27.0/123/events");
-    assert_eq!(requests[0].url.query(), Some("access_token=sentinel-token"));
+    assert_eq!(requests[0].url.query(), None);
 }
 
 #[laravel::test]

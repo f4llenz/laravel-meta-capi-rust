@@ -38,14 +38,22 @@ pub async fn purchased(capi: &MetaCapi, request: &Request, event_id: &str) -> Re
 
 ## Installation
 
-Requires Rust 1.99 or newer. Built and tested with `laravel-rust` 0.4.0.
+Requires Rust 1.99 or newer. Built and tested with `laravel-rust` 0.7.0.
 
 ```sh
 cargo add laravel-meta-capi-rust
 ```
 
-On `laravel-rust` 0.2, use 0.2.0: `cargo add laravel-meta-capi-rust@0.2`. On `laravel-rust` 0.1.6,
-use 0.1.0: `cargo add laravel-meta-capi-rust@0.1`. Version 0.3 needs `laravel-rust` 0.4.
+Each version of this package works with one minor version of the framework:
+
+| `laravel-rust` | This package |
+| --- | --- |
+| 0.7 | 0.4: `cargo add laravel-meta-capi-rust@0.4` |
+| 0.4 | 0.3: `cargo add laravel-meta-capi-rust@0.3` |
+| 0.2 | 0.2: `cargo add laravel-meta-capi-rust@0.2` |
+| 0.1.6 | 0.1: `cargo add laravel-meta-capi-rust@0.1` |
+
+No version works with `laravel-rust` 0.3, 0.5 or 0.6.
 
 The library name is `laravel_meta_capi`. Register the service provider in `src/app.rs`:
 
@@ -73,7 +81,7 @@ and `send_now` returns `Error::Disabled`. Local and test environments need no ex
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `META_CAPI_PIXEL_ID` | not set | The pixel (dataset) ID. Digits only. |
-| `META_CAPI_ACCESS_TOKEN` | not set | The Conversions API access token. |
+| `META_CAPI_ACCESS_TOKEN` | not set | The Conversions API access token. It is sent in the request body, not in the URL. |
 | `META_CAPI_ENABLED` | not set | Not set: the package is on when the pixel ID and the token are both set. `true` with one of them missing stops the application at boot. `false` turns it off. |
 | `META_CAPI_API_VERSION` | `v27.0` | The Graph API version, in the form `v27.0`. |
 | `META_CAPI_TEST_EVENT_CODE` | not set | A test event code from Events Manager. It is added to every request. Meta says that events sent with `test_event_code` "are not dropped. They flow into Events Manager and are used for targeting and ads measurement purposes." The application logs a warning when it boots in production with this set. |
@@ -168,7 +176,8 @@ The limits:
 ### At-least-once delivery
 
 Delivery is at least once. A retry, a worker that stops during a request, and `queue:retry` all
-send the stored events again, with the same event ID and the same time. Meta can count such a
+send the stored events again, with the same event ID and the same time. So can the `database`
+queue: when the connection drops while a job is stored, the framework stores it again. Meta can count such a
 repeat twice: after 48 hours, or for server-only events.
 
 If you send an event again yourself, use the same event name, event ID, `event_time` and pixel.
@@ -328,18 +337,33 @@ minutes: four tries in all. Other errors fail the job at once. `Error::is_transi
 - A 2xx answer that counts more than 0 but fewer events than were sent, or that has no readable
   count, is permanent. Meta may have stored part of the batch already, so it is not sent again.
 - A Graph error that Meta marks with `is_transient` is transient.
-- Otherwise the Graph error code decides. Codes 1, 2, 4, 17, 341 and 368 are transient, also with
-  a 4xx status. Codes 3, 10, 100, 190, 200 to 299 and 803 are permanent, also with a 5xx status.
-- Otherwise the status decides: HTTP 408, 429 and 5xx are transient.
+- Otherwise the Graph error code decides, whatever the status:
+
+  | Code | Meaning | Outcome |
+  | --- | --- | --- |
+  | 1, 2 | Meta is down or has an unknown fault | transient |
+  | 4, 17, 32, 341, 613, 80000 to 80014 | a rate limit | transient |
+  | 368 | temporarily blocked for a policy violation | transient: Meta's documentation says "Wait and retry the operation" |
+  | 3, 10, 200 to 299 | a missing permission or capability | permanent |
+  | 100, 803 | a bad parameter or an unknown object | permanent |
+  | 190 | a bad or expired access token | permanent |
+
+- For any other code, the status decides: HTTP 408, 429 and 5xx are transient.
 - A timeout or a connection failure is transient. A request that could not be sent is permanent.
+
+A rate limit or a block can last longer than the four tries, which end after about six minutes. The
+job then fails. If your application stores failed jobs, run `queue:retry` with the job's ID when Meta
+accepts requests again, and before the events are too old for Meta.
 
 Deferred delivery and retries need an asynchronous queue connection, such as `database` or
 `redis`, and a running worker (`queue:work`). On the `sync` connection, the default in tests, each
 job runs once inside `send`. It is never retried, and its failure is returned as `Error::Queue`.
 
 If a dispatch fails, `send` stops and returns `Error::Queue { queued, .. }`. The events before
-`queued` were handed to the queue. The events from `queued` on were not attempted, and you can
-send them again.
+`queued` were handed to the queue. The next request, of up to `META_CAPI_BATCH_SIZE` events, is the
+one whose dispatch failed. When the connection to the queue broke, it can be queued all the same, so
+sending its events again can deliver them twice. The events after it were not attempted. On `sync`, a
+request that ran and failed counts in `queued`.
 
 Inside a database transaction, the framework holds each dispatch until the transaction commits.
 So `send` returns `Ok` before anything is queued, also on the `sync` connection. A dispatch that
