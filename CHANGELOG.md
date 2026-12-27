@@ -7,10 +7,11 @@ All notable changes will be documented here.
 - Requires `laravel-rust` 0.7.0 (was 0.4.0). No API change in this crate. Applications on
   `laravel-rust` 0.4 keep using 0.3.0.
 - Fixed: Meta's rate-limit codes 32, 613 and 80000 to 80014 are transient whatever the HTTP status.
-  They were permanent on a 4xx status such as 400 unless Meta also set `is_transient`, so the queued
-  job failed at once instead of trying again.
+  On a status such as 400 or 403 they were permanent unless Meta also set `is_transient`, so the
+  queued job failed at once instead of trying again.
 - The access token is sent in the JSON request body, not in the URL query, where a proxy or an access
   log could record it. Update tests that match the request URL with `?access_token=`.
+- Documentation: after `Error::Queue`, the request whose dispatch failed can be queued all the same.
 - A plain `cargo test` passes on a fresh clone. The check against the shared vectors file runs only
   when `META_CAPI_SHARED_VECTORS` is set.
 

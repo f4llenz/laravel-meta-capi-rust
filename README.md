@@ -352,16 +352,18 @@ minutes: four tries in all. Other errors fail the job at once. `Error::is_transi
 - A timeout or a connection failure is transient. A request that could not be sent is permanent.
 
 A rate limit or a block can last longer than the four tries, which end after about six minutes. The
-job is then in `failed_jobs`. Run `queue:retry` when Meta accepts requests again, and before the
-events are too old for Meta.
+job then fails. If your application stores failed jobs, run `queue:retry` with the job's ID when Meta
+accepts requests again, and before the events are too old for Meta.
 
 Deferred delivery and retries need an asynchronous queue connection, such as `database` or
 `redis`, and a running worker (`queue:work`). On the `sync` connection, the default in tests, each
 job runs once inside `send`. It is never retried, and its failure is returned as `Error::Queue`.
 
 If a dispatch fails, `send` stops and returns `Error::Queue { queued, .. }`. The events before
-`queued` were handed to the queue. The events from `queued` on were not attempted, and you can
-send them again.
+`queued` were handed to the queue. The next request, of up to `META_CAPI_BATCH_SIZE` events, is the
+one whose dispatch failed. When the connection to the queue broke, it can be queued all the same, so
+sending its events again can deliver them twice. The events after it were not attempted. On `sync`, a
+request that ran and failed counts in `queued`.
 
 Inside a database transaction, the framework holds each dispatch until the transaction commits.
 So `send` returns `Ok` before anything is queued, also on the `sync` connection. A dispatch that

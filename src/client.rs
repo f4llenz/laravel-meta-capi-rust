@@ -142,9 +142,10 @@ impl MetaCapi {
     /// # Errors
     ///
     /// [`Error::Invalid`] for the first event that fails a check, before anything is queued.
-    /// [`Error::Queue`] when a dispatch fails (inside a transaction, only when it cannot be prepared): `events[queued..]` were not
-    /// attempted, and later chunks are not dispatched. On `sync` its `error` is the failed job's
-    /// [`Error`].
+    /// [`Error::Queue`] when a dispatch fails (inside a transaction, only when it cannot be
+    /// prepared). The failed chunk starts at `events[queued]` and can be queued all the same when the
+    /// connection to the queue broke. Later chunks are not dispatched. On `sync` its `error` is the
+    /// failed job's [`Error`], and `queued` counts the failed chunk too.
     pub async fn send(&self, events: impl IntoIterator<Item = Event>) -> Result<(), Error> {
         let events = prepare(events)?;
         if events.is_empty() {

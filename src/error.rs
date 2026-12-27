@@ -59,8 +59,10 @@ pub enum Error {
         /// The HTTP status.
         status: u16,
     },
-    /// Some events were handed to the queue, then a dispatch failed. `events[queued..]` were not
-    /// attempted.
+    /// Some events were handed to the queue, then a dispatch failed. The chunk that starts at
+    /// `events[queued]` is the failed one. When the connection to the queue broke, it can be queued
+    /// all the same. Later chunks were not attempted. On `sync` a chunk that ran and failed counts
+    /// in `queued`.
     ///
     /// The text shows the job's own error when the job ran inline and failed (`sync`). It never
     /// shows the queue driver's text, which can repeat the job payload; read `error` for that.
