@@ -61,6 +61,8 @@ impl fmt::Debug for Response {
 /// The request body. A struct, so the bytes keep the field order whatever serde_json's features.
 #[derive(Serialize)]
 struct Body<'a> {
+    /// In the body, because proxies and access logs record a URL.
+    access_token: &'a str,
     data: &'a [Event],
     #[serde(skip_serializing_if = "Option::is_none")]
     test_event_code: Option<&'a str>,
@@ -241,6 +243,7 @@ impl MetaCapi {
                 .extend([config.api_version.as_str(), pixel_id, "events"]);
         }
         let body = Body {
+            access_token,
             data: events,
             test_event_code,
         };
@@ -251,7 +254,6 @@ impl MetaCapi {
         let exchange = laravel::task::timeout(10.seconds(), async {
             let streamed = client
                 .post(String::from(url))
-                .query([("access_token", access_token)])
                 .json(&body)
                 .timeout(10.seconds())
                 .stream()

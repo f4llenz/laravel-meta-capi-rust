@@ -85,7 +85,10 @@ impl Error {
             Self::Api(error) => {
                 error.is_transient
                     || match error.code {
+                        // Meta's error table says "Wait and retry the operation" for these.
                         1 | 2 | 4 | 17 | 341 | 368 => true,
+                        // The other rate limits. Meta documents some codes of the 80000 family.
+                        32 | 613 | 80_000..=80_014 => true,
                         3 | 10 | 100 | 190 | 200..=299 | 803 => false,
                         _ => is_transient_status(error.status),
                     }

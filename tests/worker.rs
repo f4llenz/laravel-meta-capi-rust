@@ -147,6 +147,44 @@ async fn a_worker_retries_after_each_backoff_then_fails_the_job(app: Application
     capture.assert_holds_but_not("meta-capi.send-events", &sentinels);
 }
 
+/// Meta answers a rate limit with a 4xx status and need not set `is_transient`.
+#[laravel::test(app = create)]
+async fn a_worker_retries_a_rate_limited_job_until_meta_accepts_it(app: Application) {
+    app.freeze_time();
+    let delivery = laravel::event::fake();
+    let capi = app.resolve::<MetaCapi>().await;
+    capi.send([event()]).await.unwrap();
+
+    for (code, delay) in [(32, 10), (613, 60), (80_004, 300)] {
+        let http = client::fake()
+            .with(
+                "graph.facebook.com/*",
+                client::response()
+                    .status(400)
+                    .json(json!({ "error": { "message": SENTINEL_META_TEXT, "code": code } })),
+            )
+            .prevent_stray_requests();
+        work(&app).await;
+        http.assert_sent_count(1);
+        assert_eq!((count("jobs").await, count("failed_jobs").await), (1, 0), "code {code}");
+        app.travel(delay.seconds());
+    }
+
+    let http = client::fake()
+        .with("graph.facebook.com/*", json!({ "events_received": 1 }))
+        .prevent_stray_requests();
+    work(&app).await;
+    http.assert_sent_count(1);
+    assert_eq!((count("jobs").await, count("failed_jobs").await), (0, 0));
+    let retries: Vec<bool> = delivery
+        .dispatched::<EventsFailed>()
+        .iter()
+        .map(|failed| failed.will_retry)
+        .collect();
+    assert_eq!(retries, [true, true, true]);
+    delivery.assert_dispatched_times::<EventsSent>(1);
+}
+
 fn with_a_stalled_listener() -> Application {
     on_sqlite()
         .with_events(|events, _| {
