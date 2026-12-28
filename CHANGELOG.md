@@ -2,7 +2,7 @@
 
 All notable changes will be documented here.
 
-## Unreleased
+## 0.4.1 - 2026-12-27
 
 - A queued job follows Meta's `Retry-After` header, in seconds or as a date, when it asks for a longer
   wait than the backoff. Each wait is limited to one hour. Before, the job ignored the
