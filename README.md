@@ -331,7 +331,10 @@ The middleware is not on `api` routes. To add it there, use
 
 `send` splits the events into requests of at most `META_CAPI_BATCH_SIZE` events and queues one job
 for each. A job that fails with a transient error is tried again after 10 seconds, 1 minute and 5
-minutes: four tries in all. Other errors fail the job at once. `Error::is_transient` decides:
+minutes: four tries in all. When Meta's answer has a `Retry-After` header, in seconds or as a date,
+that asks for a longer wait, the job waits that long, but at most one hour. A missing, invalid or
+shorter value changes nothing. Errors that are not transient fail the job at once.
+`Error::is_transient` decides:
 
 - A 2xx answer with `events_received: 0` is transient.
 - A 2xx answer that counts more than 0 but fewer events than were sent, or that has no readable
@@ -351,9 +354,10 @@ minutes: four tries in all. Other errors fail the job at once. `Error::is_transi
 - For any other code, the status decides: HTTP 408, 429 and 5xx are transient.
 - A timeout or a connection failure is transient. A request that could not be sent is permanent.
 
-A rate limit or a block can last longer than the four tries, which end after about six minutes. The
-job then fails. If your application stores failed jobs, run `queue:retry` with the job's ID when Meta
-accepts requests again, and before the events are too old for Meta.
+Without `Retry-After`, the waits between the four tries add up to about six minutes; with it, to three
+hours at most. A rate limit or a block can last longer. The job then fails. If your application stores
+failed jobs, run `queue:retry` with the job's ID when Meta accepts requests again, and before the events
+are too old for Meta.
 
 Deferred delivery and retries need an asynchronous queue connection, such as `database` or
 `redis`, and a running worker (`queue:work`). On the `sync` connection, the default in tests, each
@@ -376,10 +380,13 @@ not. Do not send all the events again blindly: Meta can count the queued ones tw
 On SQS a message holds at most 1 MiB, and 1,000 events can be larger. Lower
 `META_CAPI_BATCH_SIZE`, or set `SQS_OVERFLOW_ENABLED=true` to use the framework's overflow store.
 
-When the job runs, it first removes events that are now too old for Meta and reports them. Each
-attempt does this again, so a job that is retried reports the same old events once per attempt. A
-whose package was turned off while it waited deletes itself. A job queued for another pixel ID
-than the one configured fails.
+A job can wait while the settings change. If the package is off when the job runs (`META_CAPI_ENABLED`
+is `false`, or it is not set and the pixel ID or the token is missing), the job sends nothing, reports
+its events with `EventsFailed` and is deleted from the queue. If the configured pixel ID is not the one
+the events were queued for, the job fails without sending them.
+
+Otherwise the job first removes events that are now too old for Meta and reports them. Each
+attempt does this again, so a job that is retried reports the same old events once per attempt.
 
 ## Delivery events
 
