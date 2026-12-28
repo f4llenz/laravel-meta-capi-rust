@@ -377,14 +377,9 @@ fn weak_user_data() {
         UserData::new().first_name("Ana"),
         UserData::new().email("not an email").phone("").client_user_agent(ua),
     ];
-    for user_data in weak {
+    for (index, user_data) in weak.into_iter().enumerate() {
         let event = valid().action_source(ActionSource::Other).user_data(user_data);
-        assert_eq!(
-            event.validate(now()),
-            Err(InvalidEvent::WeakUserData),
-            "{:?}",
-            event.user_data
-        );
+        assert_eq!(event.validate(now()), Err(InvalidEvent::WeakUserData), "weak[{index}]");
     }
     let strong = [
         UserData::new().email("a@example.com"),
@@ -402,9 +397,9 @@ fn weak_user_data() {
             .zip("94025")
             .client_user_agent(ua),
     ];
-    for user_data in strong {
+    for (index, user_data) in strong.into_iter().enumerate() {
         let event = valid().action_source(ActionSource::Other).user_data(user_data);
-        assert_eq!(event.validate(now()), Ok(()), "{:?}", event.user_data);
+        assert_eq!(event.validate(now()), Ok(()), "strong[{index}]");
     }
 }
 

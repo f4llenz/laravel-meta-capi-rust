@@ -2,6 +2,10 @@
 
 All notable changes will be documented here.
 
+## Unreleased
+
+- Tests: a failed user data check names the case by its index and no longer prints the user data.
+
 ## 0.4.1 - 2026-12-27
 
 - A queued job follows Meta's `Retry-After` header, in seconds or as a date, when it asks for a longer
