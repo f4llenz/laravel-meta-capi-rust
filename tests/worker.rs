@@ -1,4 +1,4 @@
-//! A real database queue and worker on SQLite: release and backoff, the final failed job, a stalled
+//! A real database queue and worker on SQLite: release, backoff and `Retry-After`, the final failed job, a stalled
 //! delivery listener, a push that fails, and stored payloads the decoder refuses.
 
 mod common;
@@ -147,7 +147,8 @@ async fn a_worker_retries_after_each_backoff_then_fails_the_job(app: Application
     capture.assert_holds_but_not("meta-capi.send-events", &sentinels);
 }
 
-/// Meta answers a rate limit with a 4xx status and need not set `is_transient`.
+/// Meta answers a rate limit with a 4xx status and need not set `is_transient`. A `Retry-After` that is
+/// invalid or shorter than the backoff leaves the backoff as it is.
 #[laravel::test(app = create)]
 async fn a_worker_retries_a_rate_limited_job_until_meta_accepts_it(app: Application) {
     app.freeze_time();
@@ -155,19 +156,23 @@ async fn a_worker_retries_a_rate_limited_job_until_meta_accepts_it(app: Applicat
     let capi = app.resolve::<MetaCapi>().await;
     capi.send([event()]).await.unwrap();
 
-    for (code, delay) in [(32, 10), (613, 60), (80_004, 300)] {
+    for (code, retry_after, delay) in [(32, "soon", 10), (613, "30", 60), (80_004, "-600", 300)] {
         let http = client::fake()
             .with(
                 "graph.facebook.com/*",
                 client::response()
                     .status(400)
+                    .header("Retry-After", retry_after)
                     .json(json!({ "error": { "message": SENTINEL_META_TEXT, "code": code } })),
             )
             .prevent_stray_requests();
         work(&app).await;
         http.assert_sent_count(1);
+        app.travel((delay - 1).seconds());
+        work(&app).await;
+        http.assert_sent_count(1);
         assert_eq!((count("jobs").await, count("failed_jobs").await), (1, 0), "code {code}");
-        app.travel(delay.seconds());
+        app.travel(1.seconds());
     }
 
     let http = client::fake()
@@ -183,6 +188,63 @@ async fn a_worker_retries_a_rate_limited_job_until_meta_accepts_it(app: Applicat
         .collect();
     assert_eq!(retries, [true, true, true]);
     delivery.assert_dispatched_times::<EventsSent>(1);
+}
+
+/// Meta asks for a longer wait than each backoff, then for one longer than the package allows.
+#[laravel::test(app = create)]
+async fn a_worker_waits_as_long_as_retry_after_asks_up_to_an_hour(app: Application) {
+    app.freeze_time();
+    let (capture, _guard) = Capture::start();
+    let delivery = laravel::event::fake();
+    let capi = app.resolve::<MetaCapi>().await;
+    capi.send([event()]).await.unwrap();
+
+    for (retry_after, delay) in [("1200", 1200), ("1800", 1800), ("86400", 3600)] {
+        let http = client::fake()
+            .with(
+                "graph.facebook.com/*",
+                client::response()
+                    .status(400)
+                    .header("Retry-After", retry_after)
+                    .json(json!({ "error": { "message": SENTINEL_META_TEXT, "code": 80_004 } })),
+            )
+            .prevent_stray_requests();
+        work(&app).await;
+        http.assert_sent_count(1);
+        app.travel((delay - 1).seconds());
+        work(&app).await;
+        http.assert_sent_count(1);
+        assert_eq!(
+            (count("jobs").await, count("failed_jobs").await),
+            (1, 0),
+            "{retry_after}"
+        );
+        app.travel(1.seconds());
+    }
+
+    // The last try fails with Meta's error, whatever the header asks for.
+    let http = client::fake()
+        .with(
+            "graph.facebook.com/*",
+            client::response().status(429).header("Retry-After", "1200"),
+        )
+        .prevent_stray_requests();
+    work(&app).await;
+    http.assert_sent_count(1);
+    assert_eq!((count("jobs").await, count("failed_jobs").await), (0, 1));
+    let error = db::query!("SELECT error FROM failed_jobs")
+        .scalar::<String>()
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(error.contains("Meta answered with HTTP 429"), "{error}");
+    let retries: Vec<bool> = delivery
+        .dispatched::<EventsFailed>()
+        .iter()
+        .map(|failed| failed.will_retry)
+        .collect();
+    assert_eq!(retries, [true, true, true, false]);
+    capture.assert_holds_but_not("the job waits as Meta's Retry-After asks", &[SENTINEL_META_TEXT, TOKEN]);
 }
 
 fn with_a_stalled_listener() -> Application {

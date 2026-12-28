@@ -3,9 +3,10 @@
 
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use laravel::http::client::{self, Client, reqwest};
-use laravel::time::ToSpan;
+use laravel::time::{ToSpan, fmt::rfc2822};
 use serde::{Deserialize, Serialize};
 
 use crate::config::MetaCapiConfig;
@@ -97,6 +98,28 @@ struct GraphError {
 #[derive(Deserialize)]
 struct GraphErrorBody {
     error: GraphError,
+}
+
+/// A request that failed, and how long Meta's `Retry-After` header asks to wait before another one.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    pub(crate) error: Error,
+    pub(crate) retry_after: Option<Duration>,
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            retry_after: None,
+        }
+    }
+}
+
+impl From<Failure> for Error {
+    fn from(failure: Failure) -> Self {
+        failure.error
+    }
 }
 
 impl MetaCapi {
@@ -199,7 +222,9 @@ impl MetaCapi {
                 })
             }
             Inner::Live { config, .. } => match (&config.pixel_id, config.is_enabled()) {
-                (Some(pixel_id), true) => self.deliver(pixel_id, &events, config.test_event_code.as_deref()).await,
+                (Some(pixel_id), true) => Ok(self
+                    .deliver(pixel_id, &events, config.test_event_code.as_deref())
+                    .await?),
                 _ => Err(Error::Disabled),
             },
         }
@@ -210,7 +235,7 @@ impl MetaCapi {
     pub(crate) async fn send_test(&self, event: Event, test_event_code: &str) -> Result<Response, Error> {
         let events = prepare([event])?;
         match self.enabled_config().and_then(|config| config.pixel_id.as_deref()) {
-            Some(pixel_id) => self.deliver(pixel_id, &events, Some(test_event_code)).await,
+            Some(pixel_id) => Ok(self.deliver(pixel_id, &events, Some(test_event_code)).await?),
             None => Err(Error::Disabled),
         }
     }
@@ -229,12 +254,12 @@ impl MetaCapi {
         pixel_id: &str,
         events: &[Event],
         test_event_code: Option<&str>,
-    ) -> Result<Response, Error> {
+    ) -> Result<Response, Failure> {
         let Inner::Live { config, origin, client } = &self.inner else {
-            return Err(Error::Disabled);
+            return Err(Error::Disabled.into());
         };
         let Some(access_token) = config.access_token.as_deref() else {
-            return Err(Error::Disabled);
+            return Err(Error::Disabled.into());
         };
         // The origin plus three path segments: nothing in the settings can move the path.
         let mut url = origin.clone();
@@ -252,6 +277,7 @@ impl MetaCapi {
         // Streamed, so the status is known before the body: a body that breaks off after a 2xx is
         // `Unconfirmed`, not a transport error. One deadline bounds the whole exchange.
         let mut status = None;
+        let mut wait = None;
         let exchange = laravel::task::timeout(10.seconds(), async {
             let streamed = client
                 .post(String::from(url))
@@ -260,16 +286,21 @@ impl MetaCapi {
                 .stream()
                 .await?;
             status = Some(streamed.status().as_u16());
+            wait = streamed.header("retry-after").and_then(retry_after);
             streamed.into_response().await
         })
         .await;
 
-        match (exchange, status) {
+        let outcome = match (exchange, status) {
             (Ok(Ok(response)), _) => classify(response.status().as_u16(), Some(response.bytes()), events.len()),
             (_, Some(status)) => classify(status, None, events.len()),
             (Ok(Err(error)), None) => Err(Error::Transport(transport_error(&error))),
             (Err(_elapsed), None) => Err(Error::Transport(TransportError::Timeout)),
-        }
+        };
+        outcome.map_err(|error| Failure {
+            error,
+            retry_after: wait,
+        })
     }
 
     /// The events the fake recorded, in the order they were sent.
@@ -390,6 +421,18 @@ fn transport_error(error: &client::Error) -> TransportError {
         client::Error::Connection(_) => TransportError::Connect,
         _ => TransportError::Other,
     }
+}
+
+/// The wait a `Retry-After` value asks for: whole seconds, or an HTTP date read against the
+/// application's clock. `None` for any other value and for a date in the past.
+fn retry_after(value: &str) -> Option<Duration> {
+    let value = value.trim();
+    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        // Only a number too large for `u64` fails here.
+        return Some(Duration::from_secs(value.parse().unwrap_or(u64::MAX)));
+    }
+    let date = rfc2822::DateTimeParser::new().parse_timestamp(value).ok()?;
+    Duration::try_from(date.duration_since(laravel::now().timestamp())).ok()
 }
 
 /// Meta's answer, from its status and the body when it was read to its end.

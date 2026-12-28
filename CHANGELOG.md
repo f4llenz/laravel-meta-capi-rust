@@ -2,6 +2,17 @@
 
 All notable changes will be documented here.
 
+## Unreleased
+
+- A queued job follows Meta's `Retry-After` header, in seconds or as a date, when it asks for a longer
+  wait than the backoff. Each wait is limited to one hour. Before, the job ignored the
+  header, so the four tries ended after about six minutes even when Meta asked for a longer wait. The
+  errors that are retried, the four tries and the backoff without the header are unchanged.
+- The worker counts an attempt that waits for `Retry-After` as released, not as failed and retried. The
+  package logs a warning for it, and `EventsFailed` with `will_retry` is dispatched as before.
+- Documentation: the README says plainly what a queued job does when the package was turned off, or
+  the pixel ID changed, while it waited.
+
 ## 0.4.0 - 2026-12-27
 
 - Requires `laravel-rust` 0.7.0 (was 0.4.0). No API change in this crate. Applications on

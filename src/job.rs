@@ -1,16 +1,21 @@
 //! The queued request to Meta and the delivery events it reports.
 
+use std::time::Duration;
+
 use laravel::config::queue::ConnectionConfig;
 use laravel::container::Inject;
 use laravel::prelude::*;
-use laravel::queue::{Attempt, Queueable, job};
+use laravel::queue::{Attempt, Job, Queueable, job};
 
-use crate::client::MetaCapi;
+use crate::client::{Failure, MetaCapi};
 use crate::error::Error;
 use crate::event::{Event, InvalidEvent};
 
 /// The job's tries. `#[job]` takes only a literal, so a test ties this constant to it.
 pub(crate) const TRIES: u32 = 4;
+
+/// The longest wait `Retry-After` can ask for, as in the Go package.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// One request to Meta, queued. Crate-private: applications call `MetaCapi::send`.
 #[derive(Debug, Queueable)]
@@ -62,7 +67,7 @@ impl SendEvents {
                 .await;
                 Ok(())
             }
-            Err(error) if error.is_transient() => {
+            Err(Failure { error, retry_after }) if error.is_transient() => {
                 // The sync connection runs one attempt and never retries.
                 let on_sync = matches!(
                     laravel::config().queue.connections.get(attempt.connection()),
@@ -70,15 +75,36 @@ impl SendEvents {
                 );
                 let will_retry = attempt.number() < TRIES && !on_sync;
                 notify(failed(&events, &error, will_retry)).await;
+                if will_retry && let Some(wait) = wait_beyond_backoff(retry_after, attempt.number()) {
+                    // A released job is not a failed one to the worker, so its retry warning does
+                    // not appear.
+                    tracing::warn!(
+                        attempt = attempt.number(),
+                        retry_in_seconds = wait.as_secs(),
+                        %error,
+                        "meta-capi: the request failed and the job waits as Meta's Retry-After asks"
+                    );
+                    attempt.release(wait);
+                    return Ok(());
+                }
                 Err(error.into())
             }
-            Err(error) => {
+            Err(Failure { error, .. }) => {
                 notify(failed(&events, &error, false)).await;
                 attempt.fail(error);
                 Ok(())
             }
         }
     }
+}
+
+/// The wait `Retry-After` asks for, at most [`MAX_RETRY_AFTER`], when it is longer than the backoff
+/// after this attempt. Otherwise `None`: the worker applies the backoff to a failed attempt itself.
+fn wait_beyond_backoff(retry_after: Option<Duration>, attempt: u32) -> Option<Duration> {
+    let wait = retry_after?.min(MAX_RETRY_AFTER);
+    let delays = SendEvents::options().backoff;
+    let backoff = delays.get(attempt.saturating_sub(1) as usize).or(delays.last());
+    backoff.is_none_or(|backoff| wait > **backoff).then_some(wait)
 }
 
 /// Meta accepted these events.
@@ -140,7 +166,7 @@ async fn notify<E: Send + Sync + 'static>(event: E) {
 #[cfg(test)]
 mod tests {
     use laravel::http::client;
-    use laravel::queue::{self, Job};
+    use laravel::queue;
     use laravel::testing::prelude::*;
     use serde_json::json;
 
@@ -338,6 +364,103 @@ mod tests {
             .assert_failed_with::<Error>();
         events.assert_dispatched_times::<EventsFailed>(1);
         events.assert_not_dispatched_where::<EventsFailed>(|failed| failed.will_retry);
+    }
+
+    /// Runs a job as `attempt` against Meta's `response` with a `Retry-After` header.
+    async fn run_with_retry_after(
+        app: &Application,
+        response: client::FakeResponse,
+        retry_after: &str,
+        attempt: u32,
+    ) -> laravel::testing::TestJobResult {
+        let _http = client::fake()
+            .with("graph.facebook.com/*", response.header("Retry-After", retry_after))
+            .prevent_stray_requests();
+        app.job(job("123", vec![event_at(now())])).attempt(attempt).await
+    }
+
+    fn http_date(seconds_from_now: i64) -> String {
+        let at = laravel::now().timestamp() + laravel::time::SignedDuration::from_secs(seconds_from_now);
+        at.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string()
+    }
+
+    #[laravel::test(app = on_database)]
+    async fn retry_after_longer_than_the_backoff_sets_the_wait(app: Application) {
+        app.travel_to("2026-12-28T12:00:00Z".parse::<laravel::time::Timestamp>().unwrap());
+        for (retry_after, attempt, seconds) in [
+            ("11", 1, 11),
+            (" 120 ", 2, 120),
+            ("301", 3, 301),
+            ("3600", 1, 3600),
+            ("3601", 1, 3600),
+            ("99999999999999999999999999", 1, 3600),
+            (http_date(90).as_str(), 1, 90),
+            (http_date(86_400).as_str(), 1, 3600),
+        ] {
+            let result = run_with_retry_after(&app, client::response().status(503), retry_after, attempt).await;
+            result.assert_released_after(seconds.seconds());
+        }
+    }
+
+    #[laravel::test(app = on_database)]
+    async fn retry_after_is_read_from_every_answer_that_is_retried(app: Application) {
+        app.freeze_time();
+        for response in [
+            client::response().status(408),
+            client::response().status(429),
+            client::response().status(500),
+            client::response().json(json!({ "events_received": 0 })),
+            client::response().status(400).json(json!({ "error": { "code": 613 } })),
+            client::response().status(403).json(json!({ "error": { "code": 368 } })),
+        ] {
+            let result = run_with_retry_after(&app, response, "120", 1).await;
+            result.assert_released_after(120.seconds());
+        }
+    }
+
+    /// The attempt fails, so the worker waits for the backoff of the `#[job]` attribute.
+    #[laravel::test(app = on_database)]
+    async fn a_short_or_invalid_retry_after_keeps_the_backoff(app: Application) {
+        app.freeze_time();
+        for (retry_after, attempt) in [
+            ("0", 1),
+            ("10", 1),
+            ("60", 2),
+            ("300", 3),
+            ("", 1),
+            ("soon", 1),
+            ("-600", 1),
+            ("+600", 1),
+            ("600.5", 1),
+            (http_date(-600).as_str(), 1),
+        ] {
+            let result = run_with_retry_after(&app, client::response().status(503), retry_after, attempt).await;
+            result.assert_failed_with::<Error>();
+        }
+    }
+
+    #[laravel::test(app = on_database)]
+    async fn retry_after_does_not_retry_a_permanent_error_or_the_last_try(app: Application) {
+        app.freeze_time();
+        let events = laravel::event::fake();
+        let permanent = client::response().status(400).json(json!({ "error": { "code": 100 } }));
+        run_with_retry_after(&app, permanent, "120", 1)
+            .await
+            .assert_failed_with::<Error>();
+        let throttled = client::response().status(429);
+        run_with_retry_after(&app, throttled, "120", TRIES)
+            .await
+            .assert_failed_with::<Error>();
+        events.assert_dispatched_times::<EventsFailed>(2);
+        events.assert_not_dispatched_where::<EventsFailed>(|failed| failed.will_retry);
+    }
+
+    #[laravel::test(app = create)]
+    async fn retry_after_on_sync_still_returns_the_error(app: Application) {
+        app.freeze_time();
+        run_with_retry_after(&app, client::response().status(429), "120", 1)
+            .await
+            .assert_failed_with::<Error>();
     }
 
     #[laravel::test(app = on_database)]
